@@ -1,6 +1,3 @@
-# MIT License -- see LICENSE file.
-"""Config + calibration loading and validation."""
-
 from .loader import (
     AppConfig,
     Calibration,

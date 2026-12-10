@@ -1,19 +1,3 @@
-# MIT License -- see LICENSE file.
-"""Calibration + app config: schema, validation, atomic save/load.
-
-Two files:
-
-* ``config.yaml``      -- operator settings (MAVLink connection string, GPIO
-                          pin, tolerances, standoff, target size...). Safe
-                          defaults are built in; the file overrides them.
-* ``calibration.yaml`` -- produced ONLY by the calibration wizard. The
-                          targeting runtime refuses to start without a valid,
-                          complete, non-stale calibration.
-
-Everything the runtime needs at aim time comes from these two objects; no
-magic numbers live in the code.
-"""
-
 from __future__ import annotations
 
 import dataclasses
@@ -28,69 +12,50 @@ import yaml
 
 CALIBRATION_SCHEMA_VERSION = 1
 
-# Calibration older than this is considered stale (camera remounts, frame
-# repairs etc. silently invalidate geometry). Override in config.yaml.
 DEFAULT_MAX_CALIBRATION_AGE_DAYS = 90
 
 
 class CalibrationError(Exception):
-    """Raised when calibration is missing, incomplete, stale, or invalid."""
+    pass
 
-
-# --------------------------------------------------------------------------
-# App config (operator settings, safe defaults built in)
-# --------------------------------------------------------------------------
 
 @dataclass
 class AppConfig:
-    """Operator-tunable settings. All units SI unless noted."""
 
-    # --- MAVLink ---
-    # Pi-onboard UART to Pixhawk; the SiK radio carries the GCS link in
-    # parallel. Examples: "/dev/serial0" (baud applies), "udp:127.0.0.1:14550",
-    # "tcp:127.0.0.1:5760" (SITL).
     mavlink_connection: str = "/dev/serial0"
     mavlink_baud: int = 57600
     heartbeat_timeout_s: float = 2.0
 
-    # --- Camera ---
     image_width: int = 1920
     image_height: int = 1080
 
-    # --- Detection ---
-    target_class_id: int = 1            # egg-mass class in the 2-class model
-    confidence_threshold: float = 0.80  # project trigger threshold
-    stable_frames_required: int = 5     # N consecutive in-tolerance frames
+    target_class_id: int = 1
+    confidence_threshold: float = 0.80
+    stable_frames_required: int = 5
 
-    # --- Target / depth ---
-    target_size_m: float = 0.025        # SLF egg mass long axis, ~2.5 cm
-    target_size_rel_error: float = 0.30 # +/-30% size uncertainty -> Z band
+    target_size_m: float = 0.025
+    target_size_rel_error: float = 0.30
 
-    # --- Aim / standoff ---
-    standoff_m: float = 0.30            # spray distance (calibrated at 30 cm)
+    standoff_m: float = 0.30
     standoff_tolerance_m: float = 0.05
-    aim_tolerance_px: float = 25.0      # pixel radius around aim point
+    aim_tolerance_px: float = 25.0
 
-    # --- Control clamps (hard safety limits) ---
-    max_velocity_ms: float = 0.25       # per-axis velocity clamp
-    max_step_m: float = 0.20            # max implied move per command
-    max_total_displacement_m: float = 2.0  # from ACQUIRE point; abort beyond
+    max_velocity_ms: float = 0.25
+    max_step_m: float = 0.20
+    max_total_displacement_m: float = 2.0
     control_rate_hz: float = 5.0
-    kp_lateral: float = 0.8             # m/s per meter of lateral error
+    kp_lateral: float = 0.8
     kp_vertical: float = 0.8
     kp_forward: float = 0.5
 
-    # --- Spray ---
     pump_gpio_pin: int = 17
     spray_duration_s: float = 1.0
     spray_cooldown_s: float = 5.0
     max_sprays_per_session: int = 20
 
-    # --- Failsafes ---
-    target_lost_timeout_s: float = 1.5  # no detection -> back to SEARCH
+    target_lost_timeout_s: float = 1.5
     max_calibration_age_days: int = DEFAULT_MAX_CALIBRATION_AGE_DAYS
 
-    # --- Paths ---
     calibration_file: str = "calibration.yaml"
     log_dir: str = "logs"
 
@@ -110,12 +75,6 @@ class AppConfig:
         return dataclasses.replace(cfg, **data)
 
 
-# --------------------------------------------------------------------------
-# Calibration schema
-# --------------------------------------------------------------------------
-# Shape of a valid calibration.yaml. "required" steps gate the targeting
-# runtime; "optional" steps improve it but don't block bench mode.
-
 _REQUIRED_STEPS = ("intrinsics", "nozzle_offset", "impact_map", "depth")
 _OPTIONAL_STEPS = ("latency", "validation")
 
@@ -130,10 +89,6 @@ def _require(cond: bool, msg: str, errors: list[str]) -> None:
 
 
 def validate_calibration_dict(data: dict) -> list[str]:
-    """Validate a calibration dict against the schema.
-
-    Returns a list of human-readable problems; empty list == valid.
-    """
     errors: list[str] = []
     if not isinstance(data, dict):
         return ["calibration file is not a mapping"]
@@ -149,7 +104,6 @@ def validate_calibration_dict(data: dict) -> list[str]:
     if not isinstance(steps, dict):
         return errors + ["steps section missing"]
 
-    # -- intrinsics --
     intr = steps.get("intrinsics")
     if intr is None:
         errors.append("step 'intrinsics' missing -- run: ecovision-calibrate intrinsics")
@@ -168,7 +122,6 @@ def validate_calibration_dict(data: dict) -> list[str]:
         _require(_is_num(intr.get("image_width")) and _is_num(intr.get("image_height")),
                  "intrinsics.image_width/height missing", errors)
 
-    # -- nozzle offset --
     noz = steps.get("nozzle_offset")
     if noz is None:
         errors.append("step 'nozzle_offset' missing -- run: ecovision-calibrate offset")
@@ -180,7 +133,6 @@ def validate_calibration_dict(data: dict) -> list[str]:
         _require(isinstance(rpy, list) and len(rpy) == 3 and all(_is_num(v) for v in rpy),
                  "nozzle_offset.camera_mount_rpy_deg must be [roll, pitch, yaw] deg", errors)
 
-    # -- impact map --
     imp = steps.get("impact_map")
     if imp is None:
         errors.append("step 'impact_map' missing -- run: ecovision-calibrate impact")
@@ -197,7 +149,6 @@ def validate_calibration_dict(data: dict) -> list[str]:
                 _require(ok, f"impact_map.points[{i}] malformed "
                              "(need distance_m, u, v, dispersion_radius_px)", errors)
 
-    # -- depth --
     dep = steps.get("depth")
     if dep is None:
         errors.append("step 'depth' missing -- run: ecovision-calibrate depth")
@@ -207,7 +158,6 @@ def validate_calibration_dict(data: dict) -> list[str]:
         _require(_is_num(dep.get("size_scale")) and dep.get("size_scale", 0) > 0,
                  "depth.size_scale missing (fit from depth step)", errors)
 
-    # -- optional steps: validate shape only if present --
     lat = steps.get("latency")
     if lat is not None:
         _require(_is_num(lat.get("total_latency_s")) and lat["total_latency_s"] >= 0,
@@ -219,13 +169,8 @@ def validate_calibration_dict(data: dict) -> list[str]:
     return errors
 
 
-# --------------------------------------------------------------------------
-# Calibration object used by the runtime
-# --------------------------------------------------------------------------
-
 @dataclass
 class Calibration:
-    """Validated calibration loaded from calibration.yaml."""
 
     fx: float
     fy: float
@@ -234,11 +179,11 @@ class Calibration:
     dist_coeffs: list[float]
     image_width: int
     image_height: int
-    nozzle_offset_m: tuple[float, float, float]     # camera frame, meters
+    nozzle_offset_m: tuple[float, float, float]
     camera_mount_rpy_deg: tuple[float, float, float]
-    impact_points: list[dict]                       # sorted by distance_m
+    impact_points: list[dict]
     target_size_m: float
-    size_scale: float                               # Z = size_scale * fx * size_m / px
+    size_scale: float
     total_latency_s: float
     created: str
     raw: dict = field(repr=False, default_factory=dict)
@@ -283,7 +228,6 @@ class Calibration:
 def load_calibration(path: str | Path,
                      max_age_days: int = DEFAULT_MAX_CALIBRATION_AGE_DAYS,
                      ) -> Calibration:
-    """Load + validate calibration; raise CalibrationError if unusable."""
     p = Path(path)
     if not p.exists():
         raise CalibrationError(
@@ -311,8 +255,6 @@ def load_app_config(path: str | Path | None = "config.yaml") -> AppConfig:
 
 
 def save_calibration_atomic(data: dict, path: str | Path) -> None:
-    """Write calibration atomically (tmp file + rename). Never truncates the
-    existing good file if the write dies halfway."""
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".cal_", suffix=".yaml")

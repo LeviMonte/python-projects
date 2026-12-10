@@ -1,22 +1,4 @@
 #!/usr/bin/env python3
-"""
-bench_inference.py -- measure what actually makes inference faster on the Pi.
-
-Runs every available backend across a sweep of input sizes and prints a table.
-The point is to pick --imgsz from data instead of guessing: cost scales roughly
-with the square of imgsz, but accuracy falls off a cliff somewhere, and where
-that cliff sits depends on how big a lanternfly is in your frame.
-
-Usage (on the Pi, in the venv):
-    python3 ~/ecovision/bench_inference.py
-    python3 ~/ecovision/bench_inference.py --sizes 320 416 640 --runs 15
-    python3 ~/ecovision/bench_inference.py --image ~/ecovision/test_images/x.jpg
-
-With --image it also reports how many detections each config finds, which is
-the accuracy half of the tradeoff. A config that's fast and sees nothing is
-not a win.
-"""
-
 from __future__ import annotations
 
 import argparse

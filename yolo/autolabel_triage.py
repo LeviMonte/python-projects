@@ -1,47 +1,4 @@
 #!/usr/bin/env python3
-"""
-autolabel_triage.py -- pre-label unlabeled images and sort them by how much
-your attention is worth on each one.
-
-This is a LABELING ASSISTANT, not an auto-labeler. It writes predictions in
-YOLO format so Roboflow (or any tool) can import them as a starting point, and
-it splits the images into review buckets so the expensive manual work lands
-where it actually buys something.
-
-WHY BUCKETS INSTEAD OF JUST LABELING EVERYTHING
-    A high-confidence detection teaches the model almost nothing -- it already
-    knew that. The images it's UNSURE about are the ones carrying new
-    information. Sorting by uncertainty makes each hour of review worth several
-    hours of blind labeling.
-
-    The no-detection bucket matters most and is the easiest to skip. An image
-    with an egg mass the model missed, imported with an empty label file, is a
-    positive example relabeled as background -- it actively teaches the model
-    to ignore hard cases. REVIEW THAT BUCKET. Do not import it unchecked.
-
-BUCKETS (written to <out>/buckets/)
-    no_detection/   model found nothing. Highest value, highest risk. Either a
-                    genuine negative or exactly the hard case you need.
-    needs_work/     low confidence, or a suspicious number of detections.
-    quick_check/    confident and clean. Glance, accept, move on.
-
-USAGE
-    python3 autolabel_triage.py --model runs/detect/train/weights/best.pt \\
-                                --images ~/eggs/unlabeled \\
-                                --out ~/eggs/triage
-
-    # OBB model (current adults_obb_v1 style)
-    python3 autolabel_triage.py --model best.pt --images imgs/ --out t/ --task obb
-
-    # tighter accept bar
-    python3 autolabel_triage.py ... --high-conf 0.85 --low-conf 0.5
-
-OUTPUT
-    <out>/labels/*.txt      YOLO-format predictions (import these)
-    <out>/manifest.csv      per-image stats + bucket assignment
-    <out>/buckets/<name>/   copies (or symlinks with --link) for reviewing
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -60,14 +17,12 @@ def find_images(root: Path) -> list[Path]:
 
 
 def yolo_lines(result, task: str) -> tuple[list[str], list[float]]:
-    """YOLO-format label lines (normalized) + the confidences behind them."""
     lines, confs = [], []
 
     if task == "obb":
         obb = getattr(result, "obb", None)
         if obb is None or len(obb) == 0:
             return lines, confs
-        # xyxyxyxyn: (N, 4, 2) normalized corners -- the YOLO OBB label format
         pts = obb.xyxyxyxyn.cpu().numpy()
         cls = obb.cls.cpu().numpy()
         cf = obb.conf.cpu().numpy()
@@ -94,7 +49,7 @@ def bucket_for(confs: list[float], args) -> str:
     if not confs:
         return "no_detection"
     if len(confs) > args.max_expected:
-        return "needs_work"          # a pile of boxes usually means confusion
+        return "needs_work"
     if min(confs) >= args.high_conf:
         return "quick_check"
     return "needs_work"

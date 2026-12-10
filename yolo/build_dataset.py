@@ -1,40 +1,4 @@
 #!/usr/bin/env python3
-"""
-build_dataset.py -- merge the Roboflow egg + fly exports into one 4-class
-YOLOv8 detection dataset, correctly.
-
-Three things this handles that a naive merge gets wrong:
-
- 1. FORMAT MISMATCH. The egg export is YOLOv8 *segmentation* (polygons, ~100
-    coord pairs per annotation). The fly export is *detection* (cx cy w h).
-    Concatenating them produces a dataset YOLO silently misparses. Egg polygons
-    are converted to their axis-aligned bounding box here.
-
- 2. NO EGG VALID/TEST SPLIT. The egg export puts all 2058 images in train/.
-    Merged as-is you would train on eggs and never validate on them -- no
-    per-class egg mAP, nothing for early stopping to see.
-
- 3. AUGMENTATION LEAKAGE. Those 2058 files come from ~641 source images
-    (~3.2x augmentation). Splitting them randomly puts augmented copies of the
-    same photo in both train and valid, which inflates validation scores and
-    hides a broken model. Splits here are made by SOURCE IMAGE -- Roboflow
-    encodes it in the filename before '.rf.' -- so every augmentation of one
-    photo lands in exactly one split. valid/test keep ONE image per source so
-    evaluation isn't counting the same photo repeatedly.
-
-CLASS BALANCE
-    Eggs are outnumbered ~5.4:1 by source image. Fly images are subsampled
-    toward balance, but ONLY images containing exclusively adults -- every
-    image with a nymph in it is kept, because Late Nymph (958 instances) is
-    already the thinnest class and blind subsampling would starve it.
-
-USAGE
-    python3 build_dataset.py \\
-        --eggs  "~/Downloads/Lantern Fly Eggs.v2i.yolov8.zip" \\
-        --flies "~/Downloads/Lantern Flies.v1i.yolov8.zip" \\
-        --out   ~/ecovision_dataset
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -46,16 +10,15 @@ import tempfile
 from collections import Counter, defaultdict
 from pathlib import Path
 
-# merged class order: eggs first, then the three fly life stages
 CLASSES = [
     "Lantern-Fly-Eggs",
     "Adult Spotted Lanternfly",
     "Early Nymph Spotted Lanternfly",
     "Late Nymph Spotted Lanternfly",
 ]
-EGG_MAP = {0: 0}                  # egg export class 0 -> merged 0
-FLY_MAP = {0: 1, 1: 2, 2: 3}      # fly export 0,1,2   -> merged 1,2,3
-NYMPH_CLASSES = {2, 3}            # merged ids that must never be subsampled
+EGG_MAP = {0: 0}
+FLY_MAP = {0: 1, 1: 2, 2: 3}
+NYMPH_CLASSES = {2, 3}
 
 SPLITS = ("train", "valid", "test")
 EGG_SPLIT_RATIO = (0.70, 0.20, 0.10)
@@ -63,13 +26,10 @@ IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 
 
 def source_key(name: str) -> str:
-    """Group key: everything before Roboflow's '.rf.' hash. All augmentations
-    of one photo share this, which is what makes a leak-free split possible."""
     return name.split(".rf.")[0]
 
 
 def poly_to_box(vals: list[float]) -> tuple[float, float, float, float]:
-    """Segmentation polygon (x1 y1 x2 y2 ...) -> normalized cx cy w h."""
     xs, ys = vals[0::2], vals[1::2]
     x0, x1 = max(0.0, min(xs)), min(1.0, max(xs))
     y0, y1 = max(0.0, min(ys)), min(1.0, max(ys))
@@ -77,7 +37,6 @@ def poly_to_box(vals: list[float]) -> tuple[float, float, float, float]:
 
 
 def convert_label(text: str, class_map: dict[int, int]) -> tuple[list[str], list[int]]:
-    """Return (yolo detection lines, merged class ids present)."""
     lines, present = [], []
     for raw in text.splitlines():
         parts = raw.split()
@@ -116,7 +75,6 @@ def unzip(zip_path: Path, dest: Path) -> None:
 
 
 def collect(root: Path) -> dict[str, list[tuple[Path, Path]]]:
-    """{split: [(image, label), ...]} for whatever splits exist."""
     out: dict[str, list[tuple[Path, Path]]] = {}
     for split in SPLITS:
         idir, ldir = root / split / "images", root / split / "labels"
@@ -179,7 +137,6 @@ def main() -> int:
     print(f"eggs  : {{{', '.join(f'{k}:{len(v)}' for k, v in eggs.items())}}}")
     print(f"flies : {{{', '.join(f'{k}:{len(v)}' for k, v in flies.items())}}}")
 
-    # ---------------- eggs: group by source, then split -------------------
     egg_groups: dict[str, list[tuple[Path, Path]]] = defaultdict(list)
     for pairs in eggs.values():
         for img, lab in pairs:
@@ -199,7 +156,6 @@ def main() -> int:
           f"train {len(egg_split['train'])}, valid {len(egg_split['valid'])}, "
           f"test {len(egg_split['test'])}  (split BY SOURCE, no leakage)")
 
-    # ---------------- flies: classify train images, subsample -------------
     fly_train = flies.get("train", [])
     fly_groups: dict[str, list[tuple[Path, Path]]] = defaultdict(list)
     for img, lab in fly_train:
@@ -221,7 +177,6 @@ def main() -> int:
     print(f"  target {target} (= {args.fly_ratio}x the {len(egg_split['train'])} egg train sources)")
     print(f"  -> {len(keep_fly)} fly source images kept for train")
 
-    # ---------------- write everything out --------------------------------
     stats = {s: Counter() for s in SPLITS}
     files = {s: 0 for s in SPLITS}
     empty = 0
@@ -240,9 +195,9 @@ def main() -> int:
         else:
             try:
                 import os
-                os.link(img, dest)          # instant, zero extra disk
+                os.link(img, dest)
             except OSError:
-                shutil.copy2(img, dest)     # different filesystem
+                shutil.copy2(img, dest)
 
         (out / split / "labels" / f"{stem}.txt").write_text("\n".join(lines))
         files[split] += 1
@@ -250,7 +205,6 @@ def main() -> int:
             empty += 1
         stats[split].update(present)
 
-    # eggs -- all augmentations into train; ONE per source into valid/test
     for split, ks in egg_split.items():
         for k in ks:
             items = sorted(egg_groups[k])
@@ -258,20 +212,17 @@ def main() -> int:
             for img, lab in chosen:
                 emit(split, img, lab, EGG_MAP, "egg")
 
-    # flies -- keep Roboflow's own splits; subsample only train
     for split, pairs in flies.items():
         for img, lab in pairs:
             if split == "train" and source_key(img.name) not in keep_fly:
                 continue
             emit(split, img, lab, FLY_MAP, "fly")
 
-    # ---------------- data.yaml -------------------------------------------
     names = "\n".join(f"  {i}: {c}" for i, c in enumerate(CLASSES))
     (out / "data.yaml").write_text(
         f"path: {out}\ntrain: train/images\nval: valid/images\ntest: test/images\n\n"
         f"nc: {len(CLASSES)}\nnames:\n{names}\n")
 
-    # ---------------- verify ----------------------------------------------
     print("\n" + "=" * 66)
     print(f"{'split':<8}{'images':>9}" + "".join(f"{c.split()[0][:9]:>11}" for c in CLASSES))
     print("-" * 66)
@@ -283,7 +234,6 @@ def main() -> int:
     print("=" * 66)
 
     problems = []
-    # leakage check: no source key may appear in more than one split
     where: dict[str, set[str]] = defaultdict(set)
     for s in SPLITS:
         for lab in (out / s / "labels").iterdir():

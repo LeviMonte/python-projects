@@ -355,7 +355,7 @@ def run(args) -> int:
                     msg += f" | captured {grabber.captured}"
                     t = throttle_status()
                     if t:
-                        msg += f" | ⚠ {t}"
+                        msg += f" | WARN {t}"
                 log(msg)
                 stat_mark, stat_frames = now, 0
 
@@ -404,7 +404,7 @@ def run(args) -> int:
                 f"[backend {backend}, imgsz {args.imgsz}]")
         t = throttle_status()
         if t:
-            log(f"⚠ Pi health: {t}")
+            log(f"WARN Pi health: {t}")
         log("pump relay forced OFF")
 
     return 0

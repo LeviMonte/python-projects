@@ -104,7 +104,7 @@ if __name__ == "__main__":
 
     J0, cg0, u0 = objective(P0)
     print("=" * 62)
-    print("BEFORE — where you actually put them by hand")
+    print("BEFORE (hand placement)")
     print("=" * 62)
     print(f"  total mass      {M_TOT*1000:7.0f} g   ({M_TOT*2.20462:.2f} lb)")
     print(f"  CG offset       x {cg0[0]*1000:+6.1f} mm   y {cg0[1]*1000:+6.1f} mm")
@@ -118,7 +118,7 @@ if __name__ == "__main__":
 
     print()
     print("=" * 62)
-    print("AFTER — what the optimiser says")
+    print("AFTER (optimized)")
     print("=" * 62)
     print(f"  CG offset       x {cgf[0]*1000:+6.1f} mm   y {cgf[1]*1000:+6.1f} mm")
     print(f"  worst corner    {NAMES[uf.argmax()]}  at {uf.max():.3f}")
@@ -133,15 +133,12 @@ if __name__ == "__main__":
 
     print()
     print("=" * 62)
-    print("⭐ THE LINE FOR THE VIDEO")
+    print("SUMMARY")
     print("=" * 62)
     moved = np.linalg.norm(Pf - P0, axis=1).mean() * 1000
     print(f"  Hand placement vs optimiser: {moved:.1f} mm average difference.")
     print(f"  CG by hand {np.linalg.norm(cg0)*1000:.1f} mm off centre,")
     print(f"  CG optimised {np.linalg.norm(cgf)*1000:.1f} mm off centre.")
-    print()
-    print("  If those are close — that is the story. You did it by feel")
-    print("  and the math agreed. Say exactly that.")
 
     try:
         import matplotlib
@@ -174,6 +171,6 @@ if __name__ == "__main__":
         ax.legend()
         fig.tight_layout()
         fig.savefig("cg_optimisation.png", dpi=200)
-        print("\n  → wrote cg_optimisation.png")
+        print("\n  wrote cg_optimisation.png")
     except ImportError:
-        print("\n  (matplotlib not installed — skipped the plot)")
+        print("\n  (no matplotlib, skipped plot)")

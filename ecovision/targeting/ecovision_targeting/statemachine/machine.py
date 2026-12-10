@@ -1,19 +1,3 @@
-# MIT License -- see LICENSE file.
-"""SEARCH -> ACQUIRE -> ALIGN -> STABLE -> SPRAY -> COOLDOWN -> SEARCH.
-
-Matches the project's mission design (orbit scan pauses on detect, aligns,
-sprays, resumes). This class is deliberately pure orchestration: geometry,
-control, spray, and MAVLink are injected, so the whole machine runs -- and
-is unit-tested -- on a bench with a fake link and dry-fire pump.
-
-Failsafe behavior (any state):
-* MAVLink heartbeat stale        -> HOLD: zero velocity once, stop commanding
-* FC leaves GUIDED (failsafe/op) -> stop commanding entirely, back to SEARCH
-* target lost > timeout          -> zero velocity, back to SEARCH
-* displacement budget exceeded   -> zero velocity, back to SEARCH
-* depth missing / out of calibrated impact range -> never fire
-"""
-
 from __future__ import annotations
 
 import enum
@@ -57,7 +41,6 @@ class TargetingStateMachine:
         self._last_seen_monotonic: float | None = None
         self._cooldown_until: float | None = None
 
-    # ------------------------------------------------------------------
     def _transition(self, new: State, reason: str):
         if new is not self.state:
             if self.log:
@@ -65,8 +48,6 @@ class TargetingStateMachine:
                                reason=reason)
             old = self.state
             self.state = new
-            # New displacement budget only on a fresh acquisition -- NOT on
-            # STABLE->ALIGN bounces, or the budget guard could be defeated.
             if new is State.ALIGN and old is State.ACQUIRE:
                 self.controller.reset()
             if new is not State.STABLE and new is not State.SPRAY:
@@ -76,9 +57,7 @@ class TargetingStateMachine:
         self.link.send_hold()
         self._transition(State.SEARCH, reason)
 
-    # ------------------------------------------------------------------
     def depth_for(self, det: OBBDetection) -> DepthEstimate:
-        """Rangefinder if the FC exposes one, else monocular size estimate."""
         rf = self.link.read_rangefinder_m()
         if rf is not None and rf > 0:
             return DepthEstimate(z_m=rf, z_min_m=rf * 0.95, z_max_m=rf * 1.05,
@@ -92,20 +71,14 @@ class TargetingStateMachine:
             rel_error=self.cfg.target_size_rel_error,
         )
 
-    # ------------------------------------------------------------------
     def step(self, det: OBBDetection | None, now: float | None = None) -> State:
-        """Advance one frame. ``det`` is the best above-threshold detection
-        of the target class this frame (or None). Returns the new state."""
         now = time.monotonic() if now is None else now
 
-        # ---- global failsafes, checked before anything else ----
         if not self.link.heartbeat_ok(self.cfg.heartbeat_timeout_s):
             self.link.send_hold()
             self._transition(State.SEARCH, "heartbeat lost")
             return self.state
         if not self.link.in_guided_mode():
-            # FC failsafe (RTL/LAND) or operator took over: never fight it,
-            # never fire, don't even send zero-velocity into another mode.
             self._transition(State.SEARCH, "FC not in GUIDED")
             return self.state
 
@@ -115,7 +88,6 @@ class TargetingStateMachine:
                 and (now - self._last_seen_monotonic)
                 > self.cfg.target_lost_timeout_s)
 
-        # ---- per-state logic ----
         if self.state is State.SEARCH:
             if det is not None:
                 self._transition(State.ACQUIRE, "target detected")
@@ -127,7 +99,6 @@ class TargetingStateMachine:
                     self._transition(State.SEARCH, "target lost in ACQUIRE")
                 return self.state
             self._transition(State.ALIGN, "target confirmed")
-            # fall through to ALIGN handling on the next frame
             return self.state
 
         if self.state in (State.ALIGN, State.STABLE):
@@ -138,7 +109,6 @@ class TargetingStateMachine:
             return self._align_step(det)
 
         if self.state is State.SPRAY:
-            # single-shot state: fire (or dry-fire) then cool down
             fired = self.pump.fire()
             self._cooldown_until = now + self.cfg.spray_cooldown_s
             self._transition(State.COOLDOWN,
@@ -152,25 +122,17 @@ class TargetingStateMachine:
 
         return self.state
 
-    # ------------------------------------------------------------------
     def _align_step(self, det: OBBDetection) -> State:
         cfg, cal = self.cfg, self.cal
         depth = self.depth_for(det)
 
         aim = aim_point_for_distance(cal.impact_points, depth.z_m)
         if aim is None:
-            # outside calibrated impact range: still allowed to MOVE toward
-            # standoff (using the standoff-distance aim point clamped to the
-            # nearest calibrated entry), but firing stays locked out.
             z_clamped = min(max(depth.z_m, cal.min_calibrated_distance_m),
                             cal.max_calibrated_distance_m)
             aim = aim_point_for_distance(cal.impact_points, z_clamped)
             fire_allowed = False
         else:
-            # best estimate is inside the calibrated impact range -> firing
-            # is permitted. (The full error band is logged; requiring the
-            # whole band in-range would forbid firing exactly at the
-            # calibrated standoff, since the band always straddles it.)
             fire_allowed = True
         aim_u, aim_v, dispersion_px = aim
 
@@ -204,7 +166,6 @@ class TargetingStateMachine:
             )
         self.link.send_body_velocity(cmd.vx, cmd.vy, cmd.vz)
 
-        # ---- in-tolerance check ----
         px_err = ((det.cx - aim_u) ** 2 + (det.cy - aim_v) ** 2) ** 0.5
         standoff_err = abs(depth.z_m - cfg.standoff_m)
         in_tol = (px_err <= cfg.aim_tolerance_px
@@ -218,7 +179,7 @@ class TargetingStateMachine:
             if self._stable_frames >= cfg.stable_frames_required:
                 ok, reason = self.pump.can_fire()
                 if ok:
-                    self.link.send_hold()   # freeze before firing
+                    self.link.send_hold()
                     self._transition(State.SPRAY, "stable N frames")
                 elif self.log:
                     self.log.event("fire_blocked", reason=reason)

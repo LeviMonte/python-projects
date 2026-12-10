@@ -243,7 +243,7 @@ def main() -> int:
         problems.append(f"LEAKAGE: {len(leaked)} source images span splits "
                         f"(e.g. {leaked[:3]})")
     else:
-        print("✓ no source image appears in more than one split")
+        print("ok: no source image appears in more than one split")
 
     for s in SPLITS:
         if files[s] == 0:
@@ -260,8 +260,8 @@ def main() -> int:
         for p in problems:
             print(f"   - {p}")
     else:
-        print("✓ every class has validation instances")
-        print("✓ all splits populated")
+        print("ok: every class has validation instances")
+        print("ok: all splits populated")
 
     if tmp is not None and not args.keep_temp:
         shutil.rmtree(tmp, ignore_errors=True)

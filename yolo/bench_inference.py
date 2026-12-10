@@ -96,7 +96,7 @@ def main():
                              capture_output=True, text=True, timeout=2).stdout.strip()
         print(thr)
         if thr != "throttled=0x0":
-            print("⚠  throttling flags set -- these numbers are pessimistic, and "
+            print("WARNING: throttling flags set -- these numbers are pessimistic, and "
                   "cooling will buy you more than tuning will.")
     except Exception:
         pass
@@ -104,7 +104,7 @@ def main():
     if best:
         print(f"\nfastest: {best[0]} @ imgsz {best[1]}  ({best[2]:.0f} ms, "
               f"{1000/best[2]:.1f} fps)")
-        print("Run with --image on a real lanternfly photo before committing —")
+        print("Run with --image on a real lanternfly photo before committing -")
         print("the fastest config is only the right one if it still detects.")
 
 

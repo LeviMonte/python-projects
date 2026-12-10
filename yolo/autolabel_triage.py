@@ -165,13 +165,9 @@ labels     {label_dir}
 manifest   {out_root / 'manifest.csv'}
 buckets    {bucket_root}
 
-⚠️  Review before importing. An image the model missed, imported with an empty
-    label file, becomes a positive example labeled as background -- it teaches
-    the model to ignore exactly the hard cases you need it to catch. Start with
-    no_detection/ and do not skip it.
-
-    Then import <out>/labels/ alongside the images as pre-annotations and
-    correct rather than draw.""")
+Review no_detection/ before importing -- an empty label file on a missed
+image trains the model to treat it as background.
+Then import <out>/labels/ with the images as pre-annotations.""")
     return 0
 
 

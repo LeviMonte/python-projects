@@ -1,12 +1,3 @@
-# MIT License -- see LICENSE file.
-"""CLI entry points: ecovision-calibrate and ecovision-target.
-
-ecovision-target is BENCH MODE BY DEFAULT: it logs every intended MAVLink
-command and dry-fires the pump. `--live` is the single opt-in flag that
-sends real commands and really fires -- and it still never arms, takes off,
-or changes flight mode. The operator arms and positions the drone.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -16,10 +7,6 @@ import time
 from .config import (AppConfig, CalibrationError, load_calibration)
 from .logging_utils import MissionLog
 
-
-# ==========================================================================
-# ecovision-calibrate
-# ==========================================================================
 
 def calibrate_main(argv=None) -> int:
     from .calibration.store import CalibrationStore
@@ -99,8 +86,6 @@ def calibrate_main(argv=None) -> int:
     }
 
     if args.step == "all":
-        # 'all' needs the union of step defaults; re-invoke per step so each
-        # gets its own defaults. Interactive prompts pause between steps.
         for name in ("intrinsics", "offset", "impact", "depth", "latency",
                      "validate"):
             print(f"\n########## {name} ##########")
@@ -115,10 +100,6 @@ def calibrate_main(argv=None) -> int:
     step_funcs[args.step](store, args)
     return 0
 
-
-# ==========================================================================
-# ecovision-target
-# ==========================================================================
 
 def target_main(argv=None) -> int:
     p = argparse.ArgumentParser(
@@ -136,7 +117,6 @@ def target_main(argv=None) -> int:
 
     cfg = AppConfig.from_file(args.config)
 
-    # ---- calibration gate: refuse to run without valid calibration ----
     try:
         cal = load_calibration(cfg.calibration_file,
                                max_age_days=cfg.max_calibration_age_days)
@@ -180,7 +160,6 @@ def target_main(argv=None) -> int:
             sm.step(det)
             dt = time.monotonic() - t0
             if dt > 2 * period:
-                # loop stalled (slow inference?) -- hold, don't accumulate lag
                 log.event("loop_stall", dt=dt)
                 link.send_hold()
             time.sleep(max(0.0, period - dt))
@@ -200,13 +179,6 @@ def target_main(argv=None) -> int:
 
 
 def _make_detector(cfg: AppConfig, log, bench: bool):
-    """Returns a zero-arg callable producing the best OBBDetection or None.
-
-    Live path: Pi camera + ultralytics YOLOv8-OBB (the project's
-    adults_obb_v1.pt until the Phase 2 two-class model lands). If camera or
-    ultralytics are unavailable and we're in bench mode, fall back to a
-    no-detection stub so the loop and logging can still be exercised.
-    """
     from .detection import from_ultralytics_obb, best_target
     try:
         from ultralytics import YOLO

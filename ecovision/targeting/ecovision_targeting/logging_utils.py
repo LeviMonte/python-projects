@@ -1,12 +1,3 @@
-# MIT License -- see LICENSE file.
-"""Structured mission logging: JSONL (everything) + CSV (spray events).
-
-Matches the project's existing flight-log spirit (GPS / hover / spray events
-to CSV). Every detection, computed offset, depth estimate, command, and fire
-is logged BEFORE it is acted on, so bench-mode logs are a full preview of
-what live mode would do.
-"""
-
 from __future__ import annotations
 
 import csv
@@ -51,7 +42,6 @@ class MissionLog:
 
 
 class NullLog:
-    """Log sink for tests."""
 
     def __init__(self):
         self.records: list[tuple[str, dict]] = []

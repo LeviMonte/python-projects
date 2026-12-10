@@ -1,31 +1,4 @@
 #!/usr/bin/env python3
-"""
-elements.py - which elements are in a flame?  Blind, automatic identification
-from a flame emission spectrum.
-
-    python3 elements.py SAMPLE_STACK FLAME_BACKGROUND_STACK [--calib calib_current.json]
-
-The flame-only background (same exposure) is subtracted, emission peaks are found
-and located with the wavelength calibration, and every peak is matched against the
-line/band library below. The library and the decision rules are fixed in this file
-BEFORE any blind sample is run, so the answer cannot be steered afterwards.
-
-What a flame can tell you: the METALS present (atoms, or simple oxide/hydroxide
-molecules that form in the flame). It cannot see chloride, carbonate, sulfate or the
-oxygen in borate, and it cannot give a chemical formula.
-
-Decision rules (fixed in advance)
-  * a peak counts if it stands >= 8 noise-sigma above the local baseline and is
-    >= 0.5 % of the strongest peak;
-  * an element is DETECTED when its primary feature is matched; secondary features
-    raise the confidence, missing secondaries lower it;
-  * sodium is reported as MAJOR only if Na D is the strongest feature or >= 25 % of
-    it; otherwise as TRACE (sodium contaminates almost everything, so a trace is not
-    scored as a false detection);
-  * tolerances: atomic lines +/- max(1.2 nm, 3 x calibration RMS); molecular
-    bands +/- 4 nm (band positions are approximate at this resolution).
-"""
-
 import argparse
 import json
 import os
@@ -43,7 +16,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import calibrate as C                                             # noqa: E402
 
-# (element, feature name, air wavelength nm, kind 'atom'|'band', role 'primary'|'secondary')
 LIBRARY = [
     ("sodium",    "Na D lines (blend)",   589.2, "atom", "primary"),
     ("lithium",   "Li 670.8",             670.8, "atom", "primary"),
@@ -70,9 +42,6 @@ BAND_TOL = 4.0
 
 
 def extract(stack, bg, tilt, row_ref, channel="sum"):
-    """Background-subtracted, de-tilted spectrum. The tilt is undone about the SAME
-    row the calibration used (row_ref), so a flame that lights different rows of the
-    slit than the CFL did gets no spurious shift."""
     from scipy.ndimage import shift as ndshift
     meta = C.load_meta(stack)
     order = meta.get("bayer_order") or "RGGB"
@@ -101,7 +70,6 @@ def load_cal(path):
 
 
 def find_emission(spec):
-    """Peaks above a smooth baseline, with a robust noise estimate."""
     s = gaussian_filter1d(spec.astype(float), 1.5)
     base = percentile_filter(s, 20, size=151, mode="nearest")
     base = gaussian_filter1d(base, 20)

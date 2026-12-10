@@ -1,31 +1,4 @@
 #!/usr/bin/env python3
-"""
-rydberg.py (v3) - the Rydberg constant from the solar Balmer (Fraunhofer) lines.
-
-Inputs (all in ~/spec): data/sun_* and data/sunlo_* stacks from capture.py, the mercury
-calibration written by calibrate.py, and the Kitt Peak 2005 solar flux atlas
-(solarfluxintwl.asc, kurucz.harvard.edu/sun/fluxatlas2005).
-
-Method
-  1. Each stack is dark-subtracted, de-tilted and collapsed to a spectrum (cached).
-  2. Wavelength scale: start from the Hg+phosphor calibration, then fit the blurred
-     atlas to the spectrum with EVERY hydrogen line masked (only metal lines and the
-     continuum shape count), on well-exposed pixels red of 420 nm. Free per stack:
-     zero point s and line depth a. Common to all stacks (pass 2): a smooth scale
-     correction (polynomial order 1 for the headline; orders 0, 2, 3 are also run
-     to measure the model systematic) and the resolution w.
-  3. Balmer centres: Gaussian + quadratic baseline on the continuum-normalised
-     spectrum. The same fit on the blurred atlas gives the pull of neighbouring
-     lines (blend correction); half of it is carried as a systematic.
-  4. Per line: slot means -> mean and SEM; systematics = scale model + blend +
-     resolution (+/-0.4 nm). Headline lines (rules fixed before the result was seen):
-     inside the metal-line-calibrated range, and not H-gamma (G-band blend).
-  5. R_n = 1 / (lambda_vac * (1/4 - 1/n^2)), air->vacuum by Morton/Ciddor;
-     headline = weighted mean, line scatter inflates the error if chi2/dof > 1.
-
-Usage:  python3 rydberg.py            (outputs in data/rydberg_<time>/)
-"""
-
 import argparse
 import glob
 import json
@@ -49,31 +22,21 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import calibrate as C                                             # noqa: E402
 
-# --------------------------------------------------------------------------
-# constants (CODATA 2018)
-# --------------------------------------------------------------------------
-R_INF = 10973731.568160          # m^-1
+R_INF = 10973731.568160
 ME_OVER_MP = 1.0 / 1836.15267343
-R_H = R_INF / (1.0 + ME_OVER_MP)  # 10967758.34 m^-1
+R_H = R_INF / (1.0 + ME_OVER_MP)
 
-# Balmer lines: n_upper -> (name, nominal air wavelength nm). The nominal value
-# is only used to place fit windows and to find the line in the atlas - the
-# answer for R comes from the measured positions.
 BALMER = {3: ("H-alpha", 656.281), 4: ("H-beta", 486.134),
           5: ("H-gamma", 434.047), 6: ("H-delta", 410.174)}
 
-# regions never used for the metal-line wavelength solution (nm, air)
 TELLURIC = [(627.0, 632.0), (686.0, 697.0), (715.0, 736.0), (758.0, 772.0)]
-LAMBDA_C = 550.0                 # pivot for the linear scale term
+LAMBDA_C = 550.0
 
 
 def x_n(n):
     return 0.25 - 1.0 / (n * n)
 
 
-# --------------------------------------------------------------------------
-# air <-> vacuum (Morton 2000 / Ciddor, as used by VALD and the IAU)
-# --------------------------------------------------------------------------
 def n_air(lam_vac_nm):
     s2 = (1e3 / np.asarray(lam_vac_nm, float)) ** 2
     return 1.0 + 8.34254e-5 + 2.406147e-2 / (130.0 - s2) + 1.5998e-4 / (38.9 - s2)
@@ -93,13 +56,9 @@ def vac_to_air(lam_vac_nm):
 
 
 def balmer_air(R, n):
-    """Air wavelength (nm) of the Balmer line n -> 2 for Rydberg constant R."""
     return vac_to_air(1e9 / (R * x_n(n)))
 
 
-# --------------------------------------------------------------------------
-# small utilities
-# --------------------------------------------------------------------------
 def stamp_of(path):
     m = re.search(r"(\d{8})_(\d{6})", os.path.basename(path))
     if not m:
@@ -113,8 +72,6 @@ def hhmm(path):
 
 
 def envelope(y, size=61, pct=92, smooth=10.0):
-    """Upper continuum envelope. The SAME operator is applied to the data
-    and to the template, so its bias cancels when the two are compared."""
     e = percentile_filter(y, pct, size=size, mode="nearest")
     e = gaussian_filter1d(e, smooth, mode="nearest")
     return np.maximum(e, 1e-9)
@@ -127,7 +84,6 @@ def wmean(vals, errs):
 
 
 def clipped_stats(vals, nsig=3.0):
-    """Mean, sample std, SEM, and the kept mask after iterative sigma clipping."""
     v = np.asarray(vals, float)
     keep = np.isfinite(v)
     for _ in range(5):
@@ -147,11 +103,7 @@ def clipped_stats(vals, nsig=3.0):
     return m, s, sem, keep
 
 
-# --------------------------------------------------------------------------
-# calibration polynomial
-# --------------------------------------------------------------------------
 class Wave:
-    """lambda(px) = cal(px - s) + k*(cal(px - s) - LAMBDA_C)"""
 
     def __init__(self, coeffs, npix):
         self.c = np.asarray(coeffs, float)
@@ -172,11 +124,8 @@ class Wave:
         return d * (1.0 + k)
 
 
-# --------------------------------------------------------------------------
-# solar atlas
-# --------------------------------------------------------------------------
 class Atlas:
-    STEP = 0.01   # nm
+    STEP = 0.01
 
     def __init__(self, path, lo=360.0, hi=800.0):
         cache = os.path.splitext(path)[0] + "_reduced.npz"
@@ -207,13 +156,11 @@ class Atlas:
             self.f = f[:n].reshape(-1, nb).mean(axis=1)
             np.savez(cache, w=self.w, f=self.f)
         self._conv = {}
-        # where the atlas itself puts each Balmer line (its own minimum)
         self.h_pos = {}
         for n, (_, nom) in BALMER.items():
             m = (self.w > nom - 0.06) & (self.w < nom + 0.06)
             if m.sum() > 3:
                 i = np.argmin(self.f[m])
-                # parabolic refine
                 ww, ff = self.w[m], self.f[m]
                 if 0 < i < len(ff) - 1:
                     d = ff[i - 1] - 2 * ff[i] + ff[i + 1]
@@ -242,9 +189,6 @@ class Atlas:
         return np.interp(lam, self.w, self.conv(fwhm_nm), left=np.nan, right=np.nan)
 
 
-# --------------------------------------------------------------------------
-# extraction
-# --------------------------------------------------------------------------
 _DARK_CACHE = {}
 
 
@@ -281,9 +225,8 @@ def extract(stack, dark, tilt, row_ref, channel="sum", sat_level=4090.0):
                                       else float(np.mean(black or [256]))), order, channel)
             band = C.find_band(np.clip(pl, 0, None))
         y0, y1 = band
-        # saturation check on the raw Bayer rows that make up the band
         n_hot = int(np.count_nonzero(raw[2 * y0:2 * y1] >= sat_level))
-        if n_hot > 30:          # a few hot pixels are fine; a clipped line is not
+        if n_hot > 30:
             n_sat += 1
             continue
         if dk is not None and dk.shape == raw.shape:
@@ -309,9 +252,6 @@ def extract(stack, dark, tilt, row_ref, channel="sum", sat_level=4090.0):
             "n_saturated": n_sat, "exposure_us": meta.get("exposure_us")}
 
 
-# --------------------------------------------------------------------------
-# smooth continuum (cubic B-spline) x template
-# --------------------------------------------------------------------------
 def spline_basis(npix, g0, g1, knot_px):
     from scipy.interpolate import BSpline
     nseg = max(4, int(np.ceil((g1 - g0) / float(knot_px))))
@@ -329,8 +269,6 @@ def spline_basis(npix, g0, g1, knot_px):
 
 
 def continuum_solve(S, E, B, M, m, ridge=1e-7):
-    """Best smooth continuum C = B@c such that S ~ C*M on pixels m.
-    Linear, so it is solved exactly for every trial template."""
     A = B * M[:, None]
     Aw = A[m] / E[m, None]
     ATA = Aw.T @ Aw
@@ -339,17 +277,12 @@ def continuum_solve(S, E, B, M, m, ridge=1e-7):
     return A @ c, B @ c
 
 
-# --------------------------------------------------------------------------
-# line fitting
-# --------------------------------------------------------------------------
 def _dip(p, c0, c1, c2, A, mu, sig, pc):
     d = p - pc
     return (c0 + c1 * d + c2 * d * d) * (1.0 - A * np.exp(-0.5 * ((p - mu) / sig) ** 2))
 
 
 def fit_dip(y, e, pc, half):
-    """Gaussian absorption on a quadratic baseline around pixel pc.
-    Returns (mu, sigma_mu, depth, sigma_px) or None."""
     lo, hi = int(np.floor(pc - half)), int(np.ceil(pc + half)) + 1
     if lo < 2 or hi > len(y) - 2:
         return None
@@ -378,14 +311,6 @@ def fit_dip(y, e, pc, half):
     return mu, smu, float(popt[3]), float(popt[5])
 
 
-
-
-# --------------------------------------------------------------------------
-# wavelength solution:  lam(px) = cal(px - s) + sum_i co_i * ((cal(px - s) - 550) / 100)^(i+1)
-#   s  = zero point (pixel shift) - free for every stack
-#   co = smooth scale correction to the Hg calibration (order 0 = none) - common to all
-#        stacks in pass 2, because nothing in the instrument moved during the run
-# --------------------------------------------------------------------------
 class Sol:
     def __init__(self, cal_c, s, co, npix):
         self.c = np.asarray(cal_c, float)
@@ -424,16 +349,13 @@ def metal_mask(lam, good, blue, red, hmask=5.0):
     m = good & (lam >= blue) & (lam <= red)
     for _, nom in BALMER.values():
         m &= np.abs(lam - nom) > hmask
-    m &= np.abs(lam - 397.0) > hmask              # H-epsilon on Ca II H
+    m &= np.abs(lam - 397.0) > hmask
     for a_, b_ in TELLURIC:
         m &= ~((lam > a_) & (lam < b_))
     return m
 
 
 def fit_stack(S, E, B, good, good_all, cal_c, atlas, order, args, s_start=None, fixed=None):
-    """Fit the blurred atlas (H masked) to one stack.
-    fixed = None   -> free: s, co[order], w, a
-    fixed = (co, w) -> only s and a are free."""
     npix = len(S)
     co0 = list(fixed[0]) if fixed else [0.0] * order
     w0 = fixed[1] if fixed else args.w_guess
@@ -477,7 +399,6 @@ def fit_stack(S, E, B, good, good_all, cal_c, atlas, order, args, s_start=None, 
     r = resid(sol.x)
     chi2 = float(np.sum(r ** 2)) / max(len(r) - len(sol.x), 1)
     M, lam = model_spec(cal_c, atlas, s, co, w, a, npix)
-    # continuum for the Balmer fits: everything usable except telluric bands
     m_all = good_all.copy()
     for a_, b_ in TELLURIC:
         m_all &= ~((lam > a_) & (lam < b_))
@@ -491,8 +412,6 @@ def fit_stack(S, E, B, good, good_all, cal_c, atlas, order, args, s_start=None, 
 
 
 def measure_lines(S, E, good, fit, cal_c, atlas, args, npix):
-    """Balmer centres (Gaussian on the continuum-normalised spectrum), with the
-    neighbour-blend correction measured on the blurred atlas with the same fit."""
     sol = Sol(cal_c, fit["s"], fit["co"], npix)
     cont = np.where(fit["cont"] > 1e-6 * np.nanmax(fit["cont"]), fit["cont"], np.nan)
     Sn, En = S / cont, E / cont
@@ -534,9 +453,6 @@ def measure_lines(S, E, good, fit, cal_c, atlas, args, npix):
     return lines, skip
 
 
-# --------------------------------------------------------------------------
-# statistics helpers
-# --------------------------------------------------------------------------
 def slot_groups(items):
     groups = []
     for it in sorted(items, key=lambda q: q["time"] or 0):
@@ -559,9 +475,6 @@ def find_calib(datadir):
     return c[-1] if c else None
 
 
-# --------------------------------------------------------------------------
-# main
-# --------------------------------------------------------------------------
 def load_stacks(args, tilt, row_ref):
     stacks = []
     for pat in args.stacks.split(","):
@@ -601,7 +514,6 @@ def load_stacks(args, tilt, row_ref):
 
 
 def run_order(stacks, cal_c, atlas, order, args, npix, s_starts=None):
-    """Pass 1 (everything free per stack) then pass 2 (common scale + resolution)."""
     p1 = []
     for j, st in enumerate(stacks):
         f = fit_stack(st["spec"], st["err"], st["B"], st["good_metal"], st["good"], cal_c, atlas, order, args,
@@ -623,7 +535,6 @@ def run_order(stacks, cal_c, atlas, order, args, npix, s_starts=None):
 
 
 def pooled_lines(stacks, res, args, key="lam_corr"):
-    """Per line: slot means of `key` -> clipped mean, SEM."""
     items = [{"time": st["time"], "hhmm": st["hhmm"], "fit": f} for st, f in zip(stacks, res["pass2"])]
     groups = slot_groups(items)
     out = {}
@@ -722,7 +633,6 @@ def main():
     P_c = {o: pooled_lines(stacks, runs[o], args, "lam_corr") for o in runs}
     P_raw = pooled_lines(stacks, head, args, "lam")
 
-    # resolution-model variant of the blend correction, per line
     def pooled_wvar(j):
         tmp = {"pass2": []}
         for f in head["pass2"]:
@@ -770,14 +680,13 @@ def main():
         w = 1.0 / (st_ ** 2 + sy_ ** 2)
         Rm = float(np.sum(w * Rv) / np.sum(w))
         stat = float(np.sqrt(np.sum(w ** 2 * st_ ** 2)) / np.sum(w))
-        sysm = float(np.sum(w * sy_) / np.sum(w))           # treated as fully correlated
+        sysm = float(np.sum(w * sy_) / np.sum(w))
         chi2 = float(np.sum(w * (Rv - Rm) ** 2) / max(len(Rv) - 1, 1)) if len(Rv) > 1 else float("nan")
         infl = float(np.sqrt(chi2)) if np.isfinite(chi2) and chi2 > 1 else 1.0
         tot = float(np.hypot(stat, sysm) * infl)
         summary["headline"] = {"R": Rm, "stat": stat, "sys": sysm, "chi2": chi2, "inflate": infl,
                                "total": tot, "lines": [BALMER[n][0] for n, _ in used]}
 
-    # ---------------- report ----------------
     L_ = []
     P = L_.append
     P("=" * 78)
@@ -846,7 +755,6 @@ def main():
 
 
 def make_plots(out, stacks, runs, head, table, summary, cal_c, atlas, args, npix):
-    # 1. spectrum vs blurred atlas, best-fitting stack
     j = int(np.argmax([f["corr"] for f in head["pass2"]]))
     st, f = stacks[j], head["pass2"][j]
     S = st["spec"]
@@ -875,7 +783,6 @@ def make_plots(out, stacks, runs, head, table, summary, cal_c, atlas, args, npix
     fig.savefig(os.path.join(out, "spectrum.png"), dpi=130)
     plt.close(fig)
 
-    # 2. scale correction models
     fig, ax = plt.subplots(figsize=(8, 4.5))
     xx = np.linspace(400, 690, 300)
     for o, r in sorted(runs.items()):
@@ -894,7 +801,6 @@ def make_plots(out, stacks, runs, head, table, summary, cal_c, atlas, args, npix
     fig.savefig(os.path.join(out, "scale_models.png"), dpi=130)
     plt.close(fig)
 
-    # 3. 1/lambda_vac vs x_n
     if "headline" in summary:
         R = summary["headline"]["R"]
         fig, ax = plt.subplots(2, 1, figsize=(7, 7), sharex=True, gridspec_kw={"height_ratios": [3, 1]})
@@ -925,7 +831,6 @@ def make_plots(out, stacks, runs, head, table, summary, cal_c, atlas, args, npix
         fig.savefig(os.path.join(out, "rydberg_fit.png"), dpi=130)
         plt.close(fig)
 
-    # 4. per-slot R from each headline line
     fig, ax = plt.subplots(figsize=(10, 4.5))
     labs = sorted({l for t in table.values() if t for l in t["labels"]})
     pos = {l: i for i, l in enumerate(labs)}

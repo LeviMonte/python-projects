@@ -1,17 +1,3 @@
-# MIT License -- see LICENSE file.
-"""Closed-loop alignment controller.
-
-P controller on the body-frame error (from geometry.body_error_from_pixel),
-emitting small clamped velocity setpoints each detection frame. No open-loop
-jumps: every command is a nudge, re-derived from the newest detection, so
-errors in depth or calibration converge out instead of compounding.
-
-Hard clamps (all from config, enforced every cycle):
-* per-axis velocity clamp
-* implied per-step displacement clamp
-* max total displacement from the ACQUIRE point (integrated commanded motion)
-"""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -21,7 +7,6 @@ import numpy as np
 
 @dataclass
 class ControlCommand:
-    """One velocity setpoint (body FRD frame, m/s) + bookkeeping."""
 
     vx: float
     vy: float
@@ -34,7 +19,7 @@ class ControlCommand:
 
 
 class DisplacementBudgetExceeded(Exception):
-    """Commanded motion since ACQUIRE exceeded the safety budget."""
+    pass
 
 
 class AlignController:
@@ -52,7 +37,6 @@ class AlignController:
         self._commanded_displacement = 0.0
 
     def reset(self):
-        """Call on entering ALIGN (new ACQUIRE point = new budget)."""
         self._commanded_displacement = 0.0
 
     @property
@@ -60,21 +44,14 @@ class AlignController:
         return self._commanded_displacement
 
     def compute(self, body_error_m: np.ndarray) -> ControlCommand:
-        """Body-frame error (m) -> clamped velocity setpoint (m/s).
-
-        Raises DisplacementBudgetExceeded when integrated commanded motion
-        passes the configured budget -- caller must stop commanding and hold.
-        """
         err = np.asarray(body_error_m, dtype=float)
         v = self.kp * err
         clamped = False
 
-        # per-axis velocity clamp
         if np.any(np.abs(v) > self.max_v):
             v = np.clip(v, -self.max_v, self.max_v)
             clamped = True
 
-        # implied per-step displacement clamp (velocity * control period)
         step = np.linalg.norm(v) * self.dt
         if step > self.max_step:
             v = v * (self.max_step / step)

@@ -9,7 +9,7 @@ description = "Aim-assist targeting and calibration for the EcoVision spray dron
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"
-authors = [{ name = "EcoVision Project" }]
+authors = [{ name = "Levi Monte" }]
 dependencies = [
     "numpy>=1.24",
     "PyYAML>=6.0",

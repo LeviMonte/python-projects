@@ -1,43 +1,4 @@
 #!/usr/bin/env python3
-"""
-autospray.py -- EcoVision detect-and-spray loop.  v2 (2026-08-20)
-
-Camera comes up, runs YOLO continuously, and fires the pump for a short burst
-when it sees a lanternfly. It sprays ONCE per target and moves on, rather than
-emptying the tank into the same bug.
-
-    SEARCH  --(N confirming frames)-->  FIRE  -->  COOLDOWN  -->  WAIT_CLEAR
-      ^                                                                |
-      +--(target gone for M frames)------------------------------------+
-
-WHAT'S NEW IN v2 (all aimed at the 8/20 "slow and unreliable" problem)
-    * THREADED CAPTURE. The camera runs in its own thread into a latest-frame-
-      only slot. Inference never blocks capture, and inference always gets the
-      FRESHEST frame instead of a queued stale one. On a moving drone, acting
-      on a 500 ms-old frame means spraying where the bug used to be.
-    * NCNN BACKEND. Point --model at a *_ncnn_model directory for the ARM-
-      optimized runtime -- typically 2-3x faster than PyTorch on a Pi.
-      Build it with optimize_pi.sh.
-    * CAMERA CONTROLS. --shutter caps exposure time, which is the single
-      biggest lever on motion blur. A blurred lanternfly is an undetected
-      lanternfly, and this is a prime suspect for "unreliable."
-    * INSTRUMENTATION. --profile reports capture/inference/total latency and
-      warns on thermal throttling, so tuning is measured rather than guessed.
-
-SAFETY
-    Defaults to DRY RUN. It will not energize the relay until you pass --live.
-    The relay is forced OFF on every exit path -- normal exit, Ctrl-C, SIGTERM
-    (systemd stop), and unhandled exceptions. Actual GPIO writes go through
-    pump_control.spray(), which clamps to its own 5 s ceiling. That ceiling is
-    the last line of defense; don't bypass it.
-
-USAGE
-    python3 autospray.py                       # dry run
-    python3 autospray.py --live --save-frames  # for real
-    python3 autospray.py --profile             # where is the time going?
-    python3 autospray.py --list-cameras
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -53,47 +14,29 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from spray_interlock import Pump, SprayGate, log, ABSOLUTE_MAX_SPRAY_S  # noqa: E402
 
-# --------------------------------------------------------------------------
-# Defaults
-# --------------------------------------------------------------------------
 
 MODEL_PATH = Path.home() / "ecovision" / "models" / "ecovision_4class_v1.pt"
 NCNN_PATH = Path.home() / "ecovision" / "models" / "ecovision_4class_v1_ncnn_model"
 
-# Lowered from 0.80 to 0.40 on 2026-08-23 after the 4-class training run.
-# The old 0.80 came from the original project spec, written for a different
-# model. This one is already conservative -- test precision 0.872 vs recall
-# 0.711 -- so a high single-frame bar throws away most of the detections it
-# can actually make (egg recall is only 0.571 to begin with). Buy the
-# stability back with --confirm instead: false positives rarely persist
-# across consecutive frames, real targets do.
 CONF_THRESHOLD = 0.40
 CONFIRM_DEFAULT_NOTE = "raise --confirm if 0.40 proves twitchy"
 TARGET_CLASS = None
 
 SPRAY_SECONDS = 0.6
 COOLDOWN_SECONDS = 8.0
-CONFIRM_FRAMES = 3   # was 2; compensates for the lower conf threshold
+CONFIRM_FRAMES = 3
 CLEAR_FRAMES = 3
 MAX_SPRAYS = 40
 STARTUP_GRACE = 5.0
 
-# v2 defaults: smaller capture + smaller inference size. 640x480/416 is a much
-# better speed/accuracy point on a Pi 5 CPU than 1280x720/640 was.
 FRAME_W, FRAME_H = 640, 480
 IMGSZ = 416
-SHUTTER_US = 4000       # 1/250 s -- freezes hand/drone motion. 0 = auto.
+SHUTTER_US = 4000
 
 EVENT_DIR = Path.home() / "ecovision" / "spray_events"
 
 
-# --------------------------------------------------------------------------
-# Threaded capture -- latest frame only, never a backlog
-# --------------------------------------------------------------------------
-
 class FrameGrabber(threading.Thread):
-    """Continuously capture into a single slot. Readers always get the newest
-    frame; older ones are dropped rather than queued."""
 
     def __init__(self, cam):
         super().__init__(daemon=True)
@@ -118,7 +61,6 @@ class FrameGrabber(threading.Thread):
                 self._count += 1
 
     def latest(self):
-        """(frame, age_seconds) or (None, 0) before the first frame lands."""
         with self._lock:
             if self._frame is None:
                 return None, 0.0
@@ -133,26 +75,10 @@ class FrameGrabber(threading.Thread):
         self._stop.set()
 
 
-# --------------------------------------------------------------------------
-# Pump
-# --------------------------------------------------------------------------
-
-# --------------------------------------------------------------------------
-# Detection
-# --------------------------------------------------------------------------
-
 _SUSPICIOUS_CONF_WARNED = False
 
 
 def warn_if_suspicious(dets) -> None:
-    """A confidence of exactly 1.000 is a decoding bug, not a great detection.
-
-    Real softmax/sigmoid outputs land at 0.87, 0.94, 0.99 -- essentially never
-    at a clean 1.000. When they do, the model's raw output is being read with
-    the wrong geometry. Seen on 2026-09-04: an NCNN export built for imgsz=640
-    was being fed imgsz=416, and produced a single conf=1.00 'Early Nymph' at
-    x=640 -- the exact frame edge -- on an empty scene. Fires once per run.
-    """
     global _SUSPICIOUS_CONF_WARNED
     if _SUSPICIOUS_CONF_WARNED or not any(d[2] >= 0.999 for d in dets):
         return
@@ -165,17 +91,6 @@ def warn_if_suspicious(dets) -> None:
 
 
 def ready_selftest(grabber, model, pump, args, timeout: float = 15.0) -> bool:
-    """Prove camera -> model -> relay BEFORE the operator walks away.
-
-    The whole point of this function is that nothing has to be checked at the
-    field. One audible relay click ~15 s after power-on means the camera came
-    up, the model loaded and ran, and the pump is armed. No click means do not
-    walk away. It runs before the scanning loop and never touches SprayGate,
-    so it cannot consume a spray from the session ceiling.
-
-    Returns False on any failure, and the caller exits non-zero so systemd
-    restarts the service and tries again.
-    """
     log("-" * 66)
     log("STARTUP SELF-TEST")
 
@@ -219,8 +134,6 @@ def ready_selftest(grabber, model, pump, args, timeout: float = 15.0) -> bool:
 
 
 def extract_detections(result, conf_threshold: float, target_class):
-    """Normalize ultralytics output to [(cx, cy, conf, cls), ...].
-    Handles OBB (current model) and standard detect (post-Phase-2 retrain)."""
     out = []
     obb = getattr(result, "obb", None)
     if obb is not None and len(obb) > 0:
@@ -247,15 +160,6 @@ def extract_detections(result, conf_threshold: float, target_class):
 
 
 def ncnn_export_imgsz(model_path: Path):
-    """The input size an NCNN export was compiled for, or None if unknown.
-
-    An NCNN export is traced at ONE fixed input size (`yolo export ...
-    imgsz=N`, default 640). Passing a different --imgsz at runtime does not
-    make it run at that size -- the letterboxing and the anchor grid stop
-    agreeing with what the network was built for, and the decoded boxes and
-    confidences come out wrong. Ultralytics records the size it used in
-    metadata.yaml inside the export directory.
-    """
     meta = model_path / "metadata.yaml"
     if not meta.is_file():
         return None
@@ -273,13 +177,7 @@ def ncnn_export_imgsz(model_path: Path):
         return None
 
 
-# --------------------------------------------------------------------------
-# Pi health
-# --------------------------------------------------------------------------
-
 def throttle_status() -> str:
-    """Decode vcgencmd get_throttled. Sustained YOLO can cook a Pi 5, and a
-    throttled Pi looks exactly like 'the model got slower for no reason'."""
     try:
         raw = subprocess.run(["vcgencmd", "get_throttled"],
                              capture_output=True, text=True, timeout=2).stdout
@@ -297,19 +195,6 @@ def throttle_status() -> str:
 
 
 def resolve_model(arg_model: str | None) -> Path:
-    """Pick the weights to run.
-
-    With no --model, prefer an NCNN export sitting beside the default .pt --
-    it is 2-3x faster on this hardware. An explicit --model is honoured
-    exactly as given, so `--model .../ecovision_4class_v1.pt` still forces
-    PyTorch when you want to compare.
-
-    BUG FIXED 2026-09-04: this used to start with `if p.exists(): return p`.
-    Since --model defaulted to the .pt path and that file exists, the NCNN
-    branch below was unreachable and every run silently used PyTorch. The
-    9/4 dry run measured 7.3 fps / 136 ms that way with the NCNN export
-    sitting right there unused.
-    """
     if arg_model is not None:
         return Path(arg_model).expanduser()
 
@@ -319,10 +204,6 @@ def resolve_model(arg_model: str | None) -> Path:
         return ncnn
     return pt
 
-
-# --------------------------------------------------------------------------
-# Main loop
-# --------------------------------------------------------------------------
 
 def run(args) -> int:
     model_path = resolve_model(args.model)
@@ -367,7 +248,6 @@ def run(args) -> int:
                 f"model={MODEL_PATH.name} format=ncnn")
             log( "   Expect roughly 2-3x the frame rate afterwards.")
 
-    # --- camera ----------------------------------------------------------
     try:
         from picamera2 import Picamera2
     except ImportError:
@@ -383,8 +263,6 @@ def run(args) -> int:
     cam.start()
 
     if args.shutter > 0:
-        # Capping exposure is the main lever on motion blur. Bump gain so the
-        # image doesn't go dark when the shutter is short.
         try:
             cam.set_controls({
                 "ExposureTime": int(args.shutter),
@@ -402,7 +280,6 @@ def run(args) -> int:
     grabber = FrameGrabber(cam)
     grabber.start()
 
-    # --- pump ------------------------------------------------------------
     pump = Pump(live=args.live, spray_seconds=args.spray)
     atexit.register(pump.off)
 
@@ -422,7 +299,6 @@ def run(args) -> int:
         session_dir.mkdir(parents=True, exist_ok=True)
         log(f"saving spray-event frames -> {session_dir}")
 
-    # --- state -----------------------------------------------------------
     started = time.monotonic()
     gate = SprayGate(confirm=args.confirm, clear_frames=args.clear_frames,
                      cooldown=args.cooldown, max_sprays=args.max_sprays,
@@ -470,7 +346,6 @@ def run(args) -> int:
             hits = extract_detections(result, args.conf, args.target_class)
             now = time.monotonic()
 
-            # ---- periodic stats -------------------------------------
             if now - stat_mark >= 10.0:
                 fps = stat_frames / (now - stat_mark)
                 msg = (f"   ...{fps:.1f} fps | infer "
@@ -484,14 +359,12 @@ def run(args) -> int:
                 log(msg)
                 stat_mark, stat_frames = now, 0
 
-            # ---- interlocks -----------------------------------------
             decision = gate.update(bool(hits), now)
             if decision != "fire":
                 continue
 
             cx, cy, conf, cls = max(hits, key=lambda d: d[2])
 
-            # ---- fire -----------------------------------------------
             sprays += 1
             cname = class_names.get(cls, cls)
             log(f">>> TARGET {cname} conf={conf:.2f} at ({cx:.0f},{cy:.0f}) "

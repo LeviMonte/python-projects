@@ -1,37 +1,12 @@
 #!/usr/bin/env python3
-"""
-prime_pump.py -- one-off priming run for the EcoVision pump.
-
-pump_control.py caps runtime at 5s on purpose (that's the safety ceiling for
-actual spray triggering later). Priming a dry line needs longer than that,
-so this is a separate, deliberately-run-by-hand diagnostic script -- not
-meant to be wired into the detection/spray pipeline.
-
-Usage:
-    python3 prime_pump.py            # continuous pull, 30s
-    python3 prime_pump.py 45         # continuous pull, custom duration
-    python3 prime_pump.py --pulse    # 5x (5s on / 2s off) instead of one
-                                      # continuous pull -- try this if a
-                                      # straight pull doesn't clear it.
-                                      # Cycling on/off sometimes dislodges a
-                                      # trapped air pocket that steady
-                                      # suction can't.
-
-Ctrl-C stops the pump immediately at any point.
-
-NOTE: this only fixes an air lock / dry-seal priming problem. If the tube is
-actually pinched flat at the IN port bend, no amount of run time fixes that
--- check for a physical kink first, this isn't a substitute for that.
-"""
-
 import sys
 import signal
 from time import sleep
 from gpiozero import OutputDevice
 
 PUMP_PIN = 17
-ACTIVE_HIGH = True    # match whatever you landed on in pump_control.py
-HARD_CEILING = 60.0   # even a deliberate priming run shouldn't go unbounded
+ACTIVE_HIGH = True
+HARD_CEILING = 60.0
 
 pump = OutputDevice(PUMP_PIN, active_high=ACTIVE_HIGH, initial_value=False)
 

@@ -1,15 +1,4 @@
 #!/usr/bin/env python3
-"""
-spray_interlock.py -- the safety-critical half of the spray loop, in ONE place.
-
-Both autospray.py (Pi CPU inference) and autospray_imx500.py (on-sensor
-inference) import this. The detection front-end differs completely between
-them; the decision of whether to fire the pump must not. Duplicating this
-logic would mean two places to get a pump-safety bug.
-
-Everything here is covered by test_autospray_logic.py.
-"""
-
 from __future__ import annotations
 
 import sys
@@ -24,10 +13,7 @@ def log(msg: str) -> None:
     print(f"{datetime.now():%H:%M:%S} {msg}", flush=True)
 
 
-# --------------------------------------------------------------------------
-
 class Pump:
-    """Relay control. In dry-run mode it never touches the GPIO."""
 
     def __init__(self, live: bool, spray_seconds: float, script_dir: Path | None = None):
         self.live = live
@@ -53,18 +39,11 @@ class Pump:
 
     def fire(self) -> None:
         if self.live:
-            self._mod.spray(self.spray_seconds)   # clamps again internally
+            self._mod.spray(self.spray_seconds)
         else:
             log(f"   [dry run] would spray {self.spray_seconds}s")
 
     def click(self, seconds: float = 0.12) -> None:
-        """One short relay pulse: a physical "I am up and armed" signal.
-
-        Exercises GPIO -> relay -> (pump too, if its 12 V bank is on), so a
-        single audible click from across the room proves the whole chain
-        loaded. Hard-capped at 0.25 s -- this is a signal, not a spray, and it
-        never goes through SprayGate.
-        """
         seconds = max(0.0, min(seconds, 0.25))
         if self.live:
             self._mod.spray(seconds)
@@ -72,7 +51,6 @@ class Pump:
             log(f"   [dry run] would click the relay for {seconds}s")
 
     def off(self) -> None:
-        """Force the relay low. Safe on any exit path, safe to call twice."""
         if self._mod is not None:
             try:
                 self._mod.pump.off()
@@ -80,21 +58,7 @@ class Pump:
                 pass
 
 
-# --------------------------------------------------------------------------
-
 class SprayGate:
-    """Decides whether a detection is allowed to fire the pump.
-
-        SEARCH --(N confirming frames)--> FIRE --> COOLDOWN --> WAIT_CLEAR
-          ^                                                         |
-          +--(target gone for M frames)-----------------------------+
-
-    Three independent interlocks stop it emptying the tank into one bug:
-      1. cooldown   -- hard refractory window, nothing fires during it
-      2. require_clear -- makes firing EDGE-triggered (a new target appears)
-                       rather than LEVEL-triggered (a target is present)
-      3. max_sprays -- session ceiling, so a stuck detection can't drain it
-    """
 
     def __init__(self, confirm: int, clear_frames: int, cooldown: float,
                  max_sprays: int, startup_grace: float, require_clear: bool,
@@ -115,11 +79,6 @@ class SprayGate:
         self._ceiling_logged = False
 
     def update(self, detected: bool, now: float) -> str:
-        """Feed one frame's result. Returns one of:
-             "fire"     -- fire the pump NOW, then call note_fired()
-             "waiting"  -- confirming, cooling down, or not yet re-armed
-             "idle"     -- nothing seen
-        """
         if not detected:
             self._clear += 1
             self._hits = 0

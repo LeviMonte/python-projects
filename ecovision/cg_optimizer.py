@@ -1,73 +1,39 @@
 #!/usr/bin/env python3
-"""
-EcoVision — CG placement optimiser.
-
-Finds where to put the movable masses (batteries, tank, Pi) so that the centre of
-gravity lands where it should, and so that no single motor is driven closer to its
-ceiling than the others.
-
-This is a real multivariable optimisation:
-  - the objective J is a scalar function of all the mass positions
-  - dJ/d(position) is computed analytically (the gradient)
-  - gradient descent steps downhill until it converges
-
-USE: run it, compare the answer to where you actually put things by hand.
-     The honest claim is "I placed them by feel, then verified numerically."
-
-    python3 cg_optimizer.py
-"""
 import numpy as np
 
-# ----------------------------------------------------------------------------
-# 1 · FRAME GEOMETRY  — ⚠️ FILL IN YOUR REAL NUMBERS
-# ----------------------------------------------------------------------------
-# Motor positions in metres from the geometric centre, looking down, nose = +x.
-# Quad-X: motors on the diagonals.
-ARM = 0.225                      # ⚠️ motor-to-centre distance, metres
+ARM = 0.225
 d   = ARM / np.sqrt(2)
 
-MOTORS = {                       # name: (x, y)   +x = nose, +y = left
+MOTORS = {
     "FR": ( d, -d),
     "RR": (-d, -d),
     "RL": (-d,  d),
     "FL": ( d,  d),
 }
 NAMES = list(MOTORS)
-R = np.array([MOTORS[n] for n in NAMES])          # (4,2)
+R = np.array([MOTORS[n] for n in NAMES])
 
-# Spin direction for yaw balance: +1 = CW, -1 = CCW
-SPIN = np.array([-1, +1, -1, +1])                 # FR ccw, RR cw, RL ccw, FL cw
+SPIN = np.array([-1, +1, -1, +1])
 
-# ----------------------------------------------------------------------------
-# 2 · MASSES  — ⚠️ FILL IN YOUR REAL NUMBERS (kilograms, metres)
-# ----------------------------------------------------------------------------
-# Things bolted down and not moving.
 FIXED = [
-    # (mass_kg, x, y)
-    (0.600, 0.000,  0.000),      # ⚠️ frame + arms + motors + ESCs
-    (0.070, 0.020,  0.000),      # ⚠️ Pixhawk
-    (0.090, 0.060,  0.000),      # ⚠️ Pi 5 + camera
+    (0.600, 0.000,  0.000),
+    (0.070, 0.020,  0.000),
+    (0.090, 0.060,  0.000),
 ]
 
-# Things you can actually move. These are the optimisation variables.
 MOVABLE = [
-    # (label, mass_kg, initial_x, initial_y)
-    ("batt1", 0.330, -0.040,  0.000),   # ⚠️
-    ("batt2", 0.330, -0.040,  0.050),   # ⚠️
-    ("batt3", 0.330, -0.040, -0.050),   # ⚠️
-    ("tank",  0.030,  0.050,  0.000),   # 30 mL of water ≈ 0.030 kg + bottle
+    ("batt1", 0.330, -0.040,  0.000),
+    ("batt2", 0.330, -0.040,  0.050),
+    ("batt3", 0.330, -0.040, -0.050),
+    ("tank",  0.030,  0.050,  0.000),
 ]
 
-# How far each movable mass is allowed to travel from centre, metres.
-BOUND = 0.090                    # ⚠️ what actually fits on your frame
+BOUND = 0.090
 
-# ----------------------------------------------------------------------------
-# 3 · THRUST MODEL
-# ----------------------------------------------------------------------------
 G          = 9.81
-T_MAX      = 9.0                 # ⚠️ max thrust PER MOTOR, newtons
-SPIN_MAX   = 0.949               # MOT_SPIN_MAX — the hard duty ceiling
-TARGET_CG  = np.array([0.0, 0.0])   # where you want the CG
+T_MAX      = 9.0
+SPIN_MAX   = 0.949
+TARGET_CG  = np.array([0.0, 0.0])
 
 m_fixed = np.array([f[0] for f in FIXED])
 r_fixed = np.array([[f[1], f[2]] for f in FIXED])
@@ -77,20 +43,11 @@ M_TOT   = m_fixed.sum() + m_move.sum()
 
 
 def centre_of_gravity(P):
-    """P: (n,2) positions of the movable masses. Returns CG (2,)."""
     return ((m_fixed[:, None] * r_fixed).sum(0)
             + (m_move[:, None] * P).sum(0)) / M_TOT
 
 
 def corner_thrusts(cg):
-    """
-    Static hover equilibrium, solved exactly.
-      sum(T)            = M g                     vertical
-      sum(T * (x - cx)) = 0                       pitch moment
-      sum(T * (y - cy)) = 0                       roll moment
-      sum(SPIN * T)     = 0                       yaw (drag torques cancel)
-    Four equations, four unknowns.
-    """
     A = np.vstack([
         np.ones(4),
         R[:, 0] - cg[0],
@@ -102,40 +59,22 @@ def corner_thrusts(cg):
 
 
 def duties(T):
-    """Thrust is proportional to duty squared, so duty = sqrt(T / T_max)."""
     return np.sqrt(np.clip(T, 0, None) / T_MAX)
 
 
-# ----------------------------------------------------------------------------
-# 4 · THE OBJECTIVE AND ITS GRADIENT
-# ----------------------------------------------------------------------------
-# J = |CG - target|^2  +  lambda * softmax penalty on the worst corner duty
-#
-# The first term pulls the CG where you want it.
-# The second term punishes letting any one motor approach its ceiling,
-# which is exactly the failure that caused both fires.
 LAMBDA = 4.0
-BETA   = 40.0        # softmax sharpness; higher = closer to a true max
+BETA   = 40.0
 
 
 def objective(P):
     cg = centre_of_gravity(P)
     T  = corner_thrusts(cg)
     u  = duties(T)
-    soft_max = np.log(np.exp(BETA * u).sum()) / BETA     # smooth max(u)
+    soft_max = np.log(np.exp(BETA * u).sum()) / BETA
     return float(((cg - TARGET_CG) ** 2).sum() + LAMBDA * soft_max ** 2), cg, u
 
 
 def gradient(P, h=1e-6):
-    """
-    Partial derivative of J with respect to every coordinate of every movable
-    mass. This vector IS the gradient — the multivariable-calculus object.
-
-    The CG term has a clean analytic derivative:
-        dJ/dr_i = 2 (cg - target) * m_i / M_total
-    The duty term goes through the linear solve, so it's done numerically here
-    for clarity. Both are partial derivatives of the same scalar objective.
-    """
     g = np.zeros_like(P)
     J0, _, _ = objective(P)
     for i in range(P.shape[0]):
@@ -156,13 +95,10 @@ def descend(P0, lr=0.02, steps=4000, tol=1e-12):
         g = gradient(P)
         if np.linalg.norm(g) < tol:
             break
-        P = np.clip(P - lr * g, -BOUND, BOUND)     # step downhill, stay on the frame
+        P = np.clip(P - lr * g, -BOUND, BOUND)
     return P, hist
 
 
-# ----------------------------------------------------------------------------
-# 5 · RUN
-# ----------------------------------------------------------------------------
 if __name__ == "__main__":
     P0 = np.array([[m[2], m[3]] for m in MOVABLE])
 
@@ -207,9 +143,6 @@ if __name__ == "__main__":
     print("  If those are close — that is the story. You did it by feel")
     print("  and the math agreed. Say exactly that.")
 
-    # ----------------------------------------------------------------------
-    # 6 · THE CONTOUR PLOT — the video graphic
-    # ----------------------------------------------------------------------
     try:
         import matplotlib
         matplotlib.use("Agg")

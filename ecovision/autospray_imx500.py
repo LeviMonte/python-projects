@@ -1,39 +1,4 @@
 #!/usr/bin/env python3
-"""
-autospray_imx500.py -- detect-and-spray running ON THE AI CAMERA.
-
-Same job as autospray.py, completely different front-end. The IMX500 runs the
-network on the sensor and delivers results as tensors in the frame METADATA --
-nothing goes through model.predict(), and the Pi CPU stays nearly free.
-
-The spray interlocks are NOT reimplemented here. They come from
-spray_interlock.py, shared with autospray.py and covered by
-test_autospray_logic.py. One place to get pump safety right.
-
-    camera (IMX500 runs YOLO on-sensor)
-        -> metadata tensors
-        -> boxes/scores/classes
-        -> SprayGate (confirm / cooldown / re-arm / ceiling)
-        -> pump_control.spray()
-
-⚠️ UNVERIFIED AGAINST HARDWARE. This was written from the picamera2 IMX500
-   API and the Ultralytics IMX export docs, not against a running camera.
-   The one thing most likely to need adjusting is how the output tensors are
-   laid out for an Ultralytics-exported model. RUN --dump-tensors FIRST: it
-   prints the shapes and does nothing else. If they don't match what the
-   parser expects, send me the output and it's a small fix.
-
-USAGE
-    # 1. what do the tensors actually look like?
-    python3 autospray_imx500.py --dump-tensors
-
-    # 2. dry run
-    python3 autospray_imx500.py --save-frames
-
-    # 3. live
-    python3 autospray_imx500.py --live --save-frames
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -70,20 +35,9 @@ MAX_DETECTIONS = 10
 EVENT_DIR = Path.home() / "ecovision" / "spray_events"
 
 
-# --------------------------------------------------------------------------
-
 def parse_detections(imx500, intrinsics, metadata, threshold, target_class):
-    """Metadata tensors -> [(cx, cy, conf, cls), ...] in NORMALIZED coords.
-
-    Normalized rather than pixels because the interlocks only care about
-    whether something is there, not where. convert_inference_coords() is used
-    only for the annotated JPEGs.
-    """
     np_outputs = imx500.get_outputs(metadata, add_batch=True)
     if np_outputs is None:
-        # No fresh network result on this camera frame. Returning None (not [])
-        # matters: [] would tell the SprayGate "target gone" and reset its
-        # confirmation count every time a frame arrives without a result.
         return None
 
     input_w, input_h = imx500.get_input_size()
@@ -97,9 +51,6 @@ def parse_detections(imx500, intrinsics, metadata, threshold, target_class):
                 iou_thres=IOU, max_out_dets=MAX_DETECTIONS)[0]
             boxes = scale_boxes(boxes, 1, 1, input_h, input_w, False, False)
         else:
-            # Ultralytics IMX export (verified from model_imx.onnx, 8.4.174):
-            #   [0] boxes (N,4) xyxy in input pixels  [1] scores (N,)
-            #   [2] classes (N,)                       [3] n_valid
             boxes = np_outputs[0][0]
             scores = np_outputs[1][0]
             classes = np_outputs[2][0]
@@ -170,8 +121,6 @@ def dump_tensors(imx500, picam2, n=5):
     log("If it looks different, send me this output.")
 
 
-# --------------------------------------------------------------------------
-
 def run(args) -> int:
     rpk = Path(args.model).expanduser()
     if not rpk.exists():
@@ -188,8 +137,6 @@ def run(args) -> int:
         log("   sudo apt install imx500-all imx500-tools && sudo reboot")
         return 1
 
-    # IMX500 must be constructed BEFORE Picamera2 -- it uploads the network
-    # firmware to the sensor, which takes a while on the first run.
     log(f"loading network onto the sensor: {rpk.name}")
     log("   (first load takes ~1-2 minutes -- the firmware is going to the camera)")
     imx500 = IMX500(str(rpk))
@@ -198,11 +145,6 @@ def run(args) -> int:
     if not intrinsics:
         intrinsics = NetworkIntrinsics()
         intrinsics.task = "object detection"
-    # An .rpk built by imx500-package from an Ultralytics packerOut.zip carries
-    # no box-format intrinsics. The export emits xyxy boxes in input pixels, so
-    # normalise them and swap to the (y0,x0,y1,x1) order that this parser and
-    # convert_inference_coords() expect -- same settings as Ultralytics' own
-    # Raspberry Pi AI Camera example (--bbox-normalization --bbox-order xy).
     if not getattr(intrinsics, "bbox_normalization", False):
         intrinsics.bbox_normalization = True
     if getattr(intrinsics, "bbox_order", None) != "xy":
@@ -289,7 +231,7 @@ def run(args) -> int:
 
                 if now - stat_mark >= 10.0:
                     kpi = ""
-                    try:  # sensor-reported timing: network runtime on the IMX500
+                    try:
                         dnn_ms, dsp_ms = imx500.get_kpi_info(metadata)
                         kpi = f" | dnn {dnn_ms:.1f} ms  dsp {dsp_ms:.1f} ms"
                     except Exception:
@@ -301,7 +243,7 @@ def run(args) -> int:
                     stat_mark, stat_frames, stat_nn = now, 0, 0
 
                 if hits is None:
-                    continue          # no new inference on this frame -- don't touch the gate
+                    continue
                 if gate.update(bool(hits), now) != "fire":
                     continue
 
@@ -314,7 +256,6 @@ def run(args) -> int:
                     try:
                         import cv2
                         frame = request.make_array("main")
-                        # main stream is XBGR8888 = RGBX bytes; OpenCV wants BGR
                         frame = cv2.cvtColor(frame, cv2.COLOR_RGBA2BGR)
                         x, y, w, h = imx500.convert_inference_coords(
                             raw_box, metadata, picam2)

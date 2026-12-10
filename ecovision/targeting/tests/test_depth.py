@@ -1,6 +1,3 @@
-# MIT License -- see LICENSE file.
-"""Depth estimation tests -- hand-computed expected values."""
-
 import math
 
 import pytest
@@ -14,7 +11,6 @@ from ecovision_targeting.geometry.depth import (
 
 class TestMonocularDepth:
     def test_hand_computed_axis_aligned(self):
-        # Z = size * fx / px = 0.025 * 1000 / 100 = 0.25 m
         d = estimate_depth_from_size(100.0, 0.0, 1000.0, 1000.0, 0.025)
         assert d.z_m == pytest.approx(0.25)
         assert d.source == "mono_size"
@@ -31,14 +27,11 @@ class TestMonocularDepth:
         assert d.z_m == pytest.approx(0.30)
 
     def test_square_pixels_angle_invariant(self):
-        # fx == fy -> effective focal is fx for ANY box angle
         for a in (0.0, 0.3, math.pi / 4, math.pi / 2):
             d = estimate_depth_from_size(100.0, a, 1000.0, 1000.0, 0.025)
             assert d.z_m == pytest.approx(0.25), f"angle {a}"
 
     def test_vertical_box_uses_fy(self):
-        # long axis vertical (angle 90 deg): f_eff = fy = 500
-        # Z = 0.025 * 500 / 100 = 0.125
         d = estimate_depth_from_size(100.0, math.pi / 2, 1000.0, 500.0, 0.025)
         assert d.z_m == pytest.approx(0.125)
 
@@ -51,13 +44,12 @@ class TestWithin:
     def test_band_inside(self):
         d = DepthEstimate(0.5, 0.4, 0.6, "mono_size")
         assert d.within(0.3, 0.9)
-        assert not d.within(0.45, 0.9)   # lower bound sticks out
-        assert not d.within(0.3, 0.55)   # upper bound sticks out
+        assert not d.within(0.45, 0.9)
+        assert not d.within(0.3, 0.55)
 
 
 class TestFitSizeScale:
     def test_perfect_pinhole(self):
-        # samples generated with scale exactly 1.0
         fx, size = 1000.0, 0.025
         samples = [(size * fx / px, px) for px in (50.0, 100.0, 200.0)]
         assert fit_size_scale(samples, fx, size) == pytest.approx(1.0)

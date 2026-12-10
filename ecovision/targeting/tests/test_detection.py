@@ -1,6 +1,3 @@
-# MIT License -- see LICENSE file.
-"""OBB detection adapter tests."""
-
 import math
 
 from ecovision_targeting.detection.obb import OBBDetection, best_target
@@ -17,9 +14,7 @@ class TestOBB:
         assert d(w=20, h=80).long_side_px == 80
 
     def test_long_axis_angle_follows_long_side(self):
-        # w >= h: long axis IS the box angle
         assert d(w=80, h=20, angle=0.3).long_axis_angle == 0.3
-        # h > w: long axis is perpendicular to the box angle
         assert d(w=20, h=80, angle=0.3).long_axis_angle == \
             0.3 + math.pi / 2
 

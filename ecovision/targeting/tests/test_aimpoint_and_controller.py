@@ -1,6 +1,3 @@
-# MIT License -- see LICENSE file.
-"""Aim-point interpolation + alignment controller clamp tests."""
-
 import numpy as np
 import pytest
 
@@ -22,7 +19,6 @@ class TestAimPoint:
         assert aim_point_for_distance(POINTS, 0.90) == (960.0, 540.0, 30.0)
 
     def test_midpoint_interpolation(self):
-        # t = (0.6-0.3)/(0.9-0.3) = 0.5 -> (930, 570, 20)
         u, v, r = aim_point_for_distance(POINTS, 0.60)
         assert (u, v, r) == pytest.approx((930.0, 570.0, 20.0))
 
@@ -54,7 +50,6 @@ class TestAlignController:
         assert cmd.clamped
 
     def test_step_clamp(self):
-        # rate 1 Hz -> dt = 1 s; v (0.25,0.25,0.25) -> step 0.433 m > 0.2
         c = make_controller(control_rate_hz=1.0)
         cmd = c.compute(np.array([0.25, 0.25, 0.25]))
         step = np.linalg.norm(cmd.as_tuple()) * 1.0
@@ -62,8 +57,6 @@ class TestAlignController:
         assert cmd.clamped
 
     def test_displacement_budget(self):
-        # each step commands 0.25 m/s at 5 Hz -> 0.05 m/step; budget 0.2 m
-        # -> 4 steps ok, 5th raises
         c = make_controller(max_total_displacement_m=0.2)
         err = np.array([1.0, 0.0, 0.0])
         for _ in range(4):
@@ -77,4 +70,4 @@ class TestAlignController:
         for _ in range(4):
             c.compute(err)
         c.reset()
-        c.compute(err)  # no raise
+        c.compute(err)

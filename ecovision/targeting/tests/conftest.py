@@ -1,6 +1,3 @@
-# MIT License -- see LICENSE file.
-"""Make the package importable without installation (repo-root layout)."""
-
 import sys
 from pathlib import Path
 

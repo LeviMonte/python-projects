@@ -1,6 +1,3 @@
-# MIT License -- see LICENSE file.
-"""Calibration schema / loader tests."""
-
 import copy
 from datetime import datetime, timedelta, timezone
 
@@ -113,7 +110,7 @@ class TestLoader:
     def test_atomic_write_preserves_valid_yaml(self, tmp_path):
         p = tmp_path / "calibration.yaml"
         save_calibration_atomic(valid_cal(), p)
-        save_calibration_atomic(valid_cal(), p)  # overwrite ok
+        save_calibration_atomic(valid_cal(), p)
         assert validate_calibration_dict(yaml.safe_load(p.read_text())) == []
 
     def test_corrupt_yaml_refused(self, tmp_path):

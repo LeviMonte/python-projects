@@ -1,6 +1,3 @@
-# MIT License -- see LICENSE file.
-"""State machine tests: full bench walk-through SEARCH -> ... -> SEARCH."""
-
 import pytest
 
 from ecovision_targeting.config import AppConfig, Calibration
@@ -30,14 +27,11 @@ def make_sm(cfg=None, link=None):
 
 
 def det_at_aim(conf=0.9):
-    """Detection exactly on the 0.30 m aim point (900, 600) at 0.30 m depth:
-    long side px = target_size * fx / z = 0.025 * 1000 / 0.3 = 83.33."""
     return OBBDetection(cx=900.0, cy=600.0, w=83.3333, h=20.0, angle=0.0,
                         confidence=conf, class_id=1)
 
 
 def det_offset():
-    """Same depth but 200 px away from the aim point -> out of tolerance."""
     return OBBDetection(cx=1100.0, cy=600.0, w=83.3333, h=20.0, angle=0.0,
                         confidence=0.9, class_id=1)
 
@@ -51,28 +45,24 @@ class TestHappyPath:
         assert sm.step(det_at_aim(), now=t) is State.ACQUIRE
         assert sm.step(det_at_aim(), now=t + 0.2) is State.ALIGN
 
-        # 3 in-tolerance frames -> STABLE then SPRAY hand-off
         assert sm.step(det_at_aim(), now=t + 0.4) is State.STABLE
         assert sm.step(det_at_aim(), now=t + 0.6) is State.STABLE
         assert sm.step(det_at_aim(), now=t + 0.8) is State.SPRAY
 
-        # SPRAY frame fires the (dry) pump, enters COOLDOWN
         assert sm.step(det_at_aim(), now=t + 1.0) is State.COOLDOWN
         assert pump.sprays_fired == 1
 
-        # cooldown holds, then releases back to SEARCH
         assert sm.step(None, now=t + 2.0) is State.COOLDOWN
         assert sm.step(None, now=t + 7.0) is State.SEARCH
 
     def test_velocity_commands_sent_during_align(self):
         sm, link, _ = make_sm()
         t = 0.0
-        sm.step(det_offset(), now=t)          # -> ACQUIRE
-        sm.step(det_offset(), now=t + 0.2)    # -> ALIGN
-        sm.step(det_offset(), now=t + 0.4)    # align step, sends velocity
+        sm.step(det_offset(), now=t)
+        sm.step(det_offset(), now=t + 0.2)
+        sm.step(det_offset(), now=t + 0.4)
         assert len(link.sent) == 1
         vx, vy, vz = link.sent[0]
-        # target is 200 px RIGHT of aim -> command must move right (+vy)
         assert vy > 0
         assert abs(vy) <= AppConfig().max_velocity_ms + 1e-9
 
@@ -93,14 +83,14 @@ class TestToleranceGates:
         t = 0.0
         sm.step(det_at_aim(), now=t)
         sm.step(det_at_aim(), now=t + 0.2)
-        sm.step(det_at_aim(), now=t + 0.4)   # STABLE (1)
-        sm.step(det_at_aim(), now=t + 0.6)   # STABLE (2)
-        sm.step(det_offset(), now=t + 0.8)   # bounce out
+        sm.step(det_at_aim(), now=t + 0.4)
+        sm.step(det_at_aim(), now=t + 0.6)
+        sm.step(det_offset(), now=t + 0.8)
         assert sm.state is State.ALIGN
-        sm.step(det_at_aim(), now=t + 1.0)   # STABLE (1 again)
-        sm.step(det_at_aim(), now=t + 1.2)   # STABLE (2)
+        sm.step(det_at_aim(), now=t + 1.0)
+        sm.step(det_at_aim(), now=t + 1.2)
         assert sm.state is State.STABLE
-        assert pump.sprays_fired == 0        # never got 3 consecutive
+        assert pump.sprays_fired == 0
 
 
 class TestFailsafes:
@@ -110,12 +100,11 @@ class TestFailsafes:
         sm.step(det_at_aim(), now=t)
         sm.step(det_at_aim(), now=t + 0.2)
         assert sm.state is State.ALIGN
-        # silence past the lost timeout (default 1.5 s)
         sm.step(None, now=t + 0.4)
-        assert sm.state is State.ALIGN       # not lost yet
+        assert sm.state is State.ALIGN
         sm.step(None, now=t + 2.0)
         assert sm.state is State.SEARCH
-        assert link.sent[-1] == (0.0, 0.0, 0.0)  # hold sent
+        assert link.sent[-1] == (0.0, 0.0, 0.0)
 
     def test_heartbeat_loss_holds_and_searches(self):
         class DeadLink(BenchLink):
@@ -138,7 +127,7 @@ class TestFailsafes:
         sm, link, _ = make_sm(link=link)
         sm.step(det_at_aim(), now=0.0)
         assert sm.state is State.SEARCH
-        assert link.sent == []               # never fights the failsafe
+        assert link.sent == []
 
     def test_displacement_budget_aborts(self):
         cfg = make_cfg(stable_frames_required=3,

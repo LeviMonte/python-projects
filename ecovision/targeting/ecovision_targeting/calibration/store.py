@@ -1,6 +1,3 @@
-# MIT License -- see LICENSE file.
-"""Calibration store: resumable, versioned, atomic, never clobbers silently."""
-
 from __future__ import annotations
 
 import subprocess
@@ -25,13 +22,6 @@ def _git_rev() -> str | None:
 
 
 class CalibrationStore:
-    """Owns calibration.yaml on behalf of the wizard.
-
-    * Loads whatever exists (partial calibrations are fine mid-wizard).
-    * Each completed step is written immediately (resumable).
-    * Writing over an existing step requires explicit confirmation.
-    * Every write is atomic and stamps timestamp + software version.
-    """
 
     def __init__(self, path: str | Path, assume_yes: bool = False):
         self.path = Path(path)
@@ -55,7 +45,6 @@ class CalibrationStore:
         return self.data["steps"].get(name)
 
     def confirm_overwrite(self, name: str) -> bool:
-        """Never overwrite a good calibration step without confirmation."""
         if not self.has_step(name):
             return True
         if self.assume_yes:
@@ -81,7 +70,6 @@ class CalibrationStore:
         print(f"  saved step '{name}' -> {self.path}")
 
     def status(self) -> dict[str, str]:
-        """Step name -> 'done <timestamp>' | 'MISSING'."""
         names = ["intrinsics", "nozzle_offset", "impact_map", "depth",
                  "latency", "validation"]
         out = {}

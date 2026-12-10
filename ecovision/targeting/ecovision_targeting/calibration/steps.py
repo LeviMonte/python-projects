@@ -1,16 +1,3 @@
-# MIT License -- see LICENSE file.
-"""The six guided calibration steps.
-
-Every step:
-* prints what it's about to do before doing it,
-* accepts file input (--image/--dir) so it also works off the drone,
-* saves its results immediately via CalibrationStore (resumable),
-* never overwrites an existing good step without confirmation.
-
-Interactive pixel picks use an OpenCV window when a display is available and
-fall back to typed coordinates when not (headless Pi over SSH).
-"""
-
 from __future__ import annotations
 
 import glob
@@ -22,10 +9,6 @@ import numpy as np
 
 from .store import CalibrationStore
 
-
-# --------------------------------------------------------------------------
-# helpers
-# --------------------------------------------------------------------------
 
 def _cv2():
     try:
@@ -54,7 +37,6 @@ def _load_images(dir_or_glob: str) -> list[tuple[str, np.ndarray]]:
 
 
 def _capture_frames_live(n: int, width: int, height: int, delay_s: float = 1.0):
-    """Capture n frames from the Pi camera, with a countdown between them."""
     from ..camera import open_camera
     cam = open_camera(width, height)
     frames = []
@@ -63,7 +45,7 @@ def _capture_frames_live(n: int, width: int, height: int, delay_s: float = 1.0):
             input(f"  [{i + 1}/{n}] move the board, then press Enter to capture...")
             time.sleep(delay_s)
             rgb = cam.capture()
-            frames.append(rgb[:, :, ::-1].copy())  # RGB -> BGR for OpenCV
+            frames.append(rgb[:, :, ::-1].copy())
             print("  captured.")
     finally:
         cam.close()
@@ -75,7 +57,6 @@ def _display_available() -> bool:
 
 
 def _pick_point(img_bgr: np.ndarray, prompt: str) -> tuple[float, float]:
-    """Click a point in the image; typed-coordinate fallback when headless."""
     cv2 = _cv2()
     if _display_available():
         picked: list[tuple[int, int]] = []
@@ -90,7 +71,7 @@ def _pick_point(img_bgr: np.ndarray, prompt: str) -> tuple[float, float]:
         cv2.setMouseCallback(win, on_mouse)
         cv2.imshow(win, img_bgr)
         while not picked:
-            if cv2.waitKey(50) == 27:  # ESC -> manual entry
+            if cv2.waitKey(50) == 27:
                 break
         cv2.destroyWindow(win)
         if picked:
@@ -103,8 +84,6 @@ def _pick_point(img_bgr: np.ndarray, prompt: str) -> tuple[float, float]:
 
 def _detect_dyed_blob(before_bgr: np.ndarray, after_bgr: np.ndarray,
                       ) -> tuple[float, float, float] | None:
-    """Auto-detect the dyed-water wet spot: largest changed region between
-    the before/after frames. Returns (u, v, radius_px) or None."""
     cv2 = _cv2()
     diff = cv2.absdiff(after_bgr, before_bgr)
     gray = cv2.cvtColor(diff, cv2.COLOR_BGR2GRAY)
@@ -132,10 +111,6 @@ def _ask_float(prompt: str, default: float | None = None) -> float:
         except ValueError:
             print("  not a number, try again.")
 
-
-# --------------------------------------------------------------------------
-# Step 1: camera intrinsics
-# --------------------------------------------------------------------------
 
 def step_intrinsics(store: CalibrationStore, args) -> None:
     print("""
@@ -165,7 +140,7 @@ Coverage across the whole image matters more than the number of shots.
 
     obj_points, img_points = [], []
     h, w = images[0].shape[:2]
-    coverage = np.zeros((3, 3), dtype=int)  # 3x3 image-region coverage grid
+    coverage = np.zeros((3, 3), dtype=int)
 
     for i, img in enumerate(images):
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
@@ -213,10 +188,6 @@ Coverage across the whole image matters more than the number of shots.
     })
 
 
-# --------------------------------------------------------------------------
-# Step 2: camera -> nozzle offset
-# --------------------------------------------------------------------------
-
 def step_offset(store: CalibrationStore, args) -> None:
     print("""
 == Step 2/6: camera -> nozzle offset ===============================
@@ -252,10 +223,6 @@ Example: nozzle 3 cm right, 8 cm below, 2 cm ahead -> 0.03, 0.08, 0.02
     })
 
 
-# --------------------------------------------------------------------------
-# Step 3: impact-point ("spray hits here") mapping
-# --------------------------------------------------------------------------
-
 def step_impact(store: CalibrationStore, args) -> None:
     print(f"""
 == Step 3/6: impact-point mapping ==================================
@@ -280,7 +247,6 @@ PROPS OFF. This is a bench procedure.
     use_camera = not args.image_pairs
     pairs: list[tuple[np.ndarray, np.ndarray]] = []
     if args.image_pairs:
-        # offline mode: --image-pairs before1,after1,before2,after2,...
         cv2 = _cv2()
         paths = args.image_pairs.split(",")
         if len(paths) != 2 * len(args.distances):
@@ -304,7 +270,7 @@ PROPS OFF. This is a bench procedure.
                     pump = PumpController(args.fire_duration, 0, 999,
                                           dry_fire=False)
                     pump.fire()
-                time.sleep(1.0)  # let droplets land / soak
+                time.sleep(1.0)
                 after = cam.capture()[:, :, ::-1].copy()
             finally:
                 cam.close()
@@ -331,10 +297,6 @@ PROPS OFF. This is a bench procedure.
         print(f"    {p['distance_m']:.2f} m -> pixel "
               f"({p['u']:.0f}, {p['v']:.0f}), spread {p['dispersion_radius_px']:.0f} px")
 
-
-# --------------------------------------------------------------------------
-# Step 4: depth calibration
-# --------------------------------------------------------------------------
 
 def step_depth(store: CalibrationStore, args) -> None:
     print(f"""
@@ -395,10 +357,6 @@ automatically -- this fit stays as the fallback.
     })
 
 
-# --------------------------------------------------------------------------
-# Step 5: latency calibration
-# --------------------------------------------------------------------------
-
 def step_latency(store: CalibrationStore, args) -> None:
     print("""
 == Step 5/6: latency calibration (recommended) =====================
@@ -427,7 +385,7 @@ count frames from relay click to first droplet on paper, enter seconds.
             base = cam.capture()[:, :, ::-1].copy()
             pump = PumpController(args.fire_duration, 0, 999, dry_fire=False)
             t0 = time.monotonic()
-            pump.fire()  # blocks for the duration; droplets are in flight
+            pump.fire()
             found_at = None
             deadline = time.monotonic() + 5.0
             while time.monotonic() < deadline:
@@ -449,10 +407,6 @@ count frames from relay click to first droplet on paper, enter seconds.
     print(f"  total latency: {total:.3f} s")
     store.save_step("latency", {"total_latency_s": float(total), **breakdown})
 
-
-# --------------------------------------------------------------------------
-# Step 6: validation pass
-# --------------------------------------------------------------------------
 
 def step_validate(store: CalibrationStore, args) -> None:
     print("""
@@ -482,7 +436,6 @@ against a printed egg-mass target.
 
     checks: list[tuple[str, bool, str]] = []
 
-    # 1) at aim point + standoff, error must be ~0
     aim = aim_point_for_distance(cal.impact_points, cfg.standoff_m)
     ok = aim is not None
     checks.append(("aim point exists at standoff", ok,
@@ -499,7 +452,6 @@ against a printed egg-mass target.
         checks.append(("zero error at aim point", mag < 1e-6,
                        f"|err| = {mag:.2e} m"))
 
-        # 2) direction sanity: detection 100 px right of aim -> +body-y error
         err_r = body_error_from_pixel(
             u + 100, v, u, v, cfg.standoff_m,
             cal.fx, cal.fy, cal.cx0, cal.cy0, cal.dist_coeffs,
@@ -513,7 +465,6 @@ against a printed egg-mass target.
         checks.append(("below offset -> move down", err_d[2] > 0,
                        f"body-z err = {err_d[2]:+.3f} m"))
 
-        # 3) too-far target -> move forward
         err_f = body_error_from_pixel(
             u, v, u, v, cfg.standoff_m + 0.2,
             cal.fx, cal.fy, cal.cx0, cal.cy0, cal.dist_coeffs,
